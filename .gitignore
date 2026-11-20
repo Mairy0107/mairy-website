@@ -1,5 +1,6 @@
 node_modules/
-dist/
+# 前端构建产物仅用于本地验收，禁止纳入提交
+/dist/
 target/
 .vite/
 *.local

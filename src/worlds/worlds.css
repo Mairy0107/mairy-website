@@ -1,0 +1,212 @@
+/* 新世界界面独立作用域，保留便利店公共面板原样式。 */
+#world-app {
+  --world-bg: #111c25;
+  --world-surface: #1a2933;
+  --world-ink: #e9efec;
+  --world-muted: #bcc9ce;
+  --world-accent: #b8e0cf;
+  --world-line: #35464e;
+  --world-space: 8px;
+  position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  color: var(--world-ink); font: 14px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+#world-app button, #world-app select, #world-app a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+#world-app button, #world-app select { font: inherit; }
+#world-app button, #world-app a, #world-app summary { outline-offset: 5px; }
+#world-app :focus-visible { outline: 2px solid var(--world-accent); }
+#world-app [hidden] { display: none !important; }
+.selector-shell, .galaxy-shell { position: absolute; inset: 0; overflow: hidden; background: var(--world-bg); pointer-events: auto; }
+.selector-header { position: absolute; top: max(28px, env(safe-area-inset-top)); left: 4.5%; right: 4.5%; display: flex; align-items: center; justify-content: space-between; color: var(--world-muted); z-index: 1; font-size: 12px; letter-spacing: 0.08em; }
+.wordmark { font: 600 25px/1.2 Georgia, "Microsoft YaHei", serif; letter-spacing: -0.04em; color: var(--world-ink); }
+.wordmark span { color: var(--world-accent); margin-left: 8px; font-weight: 400; }
+.selector-viewport { position: absolute; inset: 9% -5% 17% 25%; cursor: grab; }
+.selector-viewport:active { cursor: grabbing; }
+.selector-copy { position: absolute; z-index: 1; left: 7%; top: 31%; width: min(29%, 370px); pointer-events: none; }
+.selector-copy article { animation: copy-arrive 320ms ease-out; }
+.world-caption { margin: 0 0 18px; font-size: 13px; letter-spacing: 0.12em; color: var(--world-accent); }
+.selector-copy h1 { font-size: clamp(36px, 4.5vw, 68px); line-height: 1.22; letter-spacing: -0.055em; font-weight: 500; margin: 0 0 25px; text-wrap: balance; }
+.world-description { max-width: 24em; color: var(--world-muted); font-size: 14px; line-height: 1.9; margin: 0 0 30px; text-wrap: pretty; }
+#world-app .world-button { display: inline-flex; align-items: center; justify-content: space-between; gap: 38px; min-height: 50px; padding: 13px 22px; border: 1px solid var(--world-accent); border-radius: 4px; background: var(--world-accent); color: #182e2b; font-weight: 600; cursor: pointer; pointer-events: auto; transition: background 160ms, transform 160ms; text-decoration: none; }
+#world-app .world-button:hover { background: #d0ecdf; transform: translateY(-2px); }
+#world-app .world-button:active { transform: translateY(0) scale(0.98); }
+.world-button span { font-size: 20px; font-weight: 400; }
+.selector-copy small { display: block; margin-top: 18px; color: #b4c4ca; font-size: 11px; letter-spacing: 0.08em; }
+.selector-controls { position: absolute; right: 7%; bottom: 23%; display: flex; align-items: center; gap: 18px; }
+#world-app .world-arrow { width: 46px; height: 46px; background: transparent; border: 1px solid #53656c; border-radius: 50%; color: var(--world-ink); font-size: 21px; cursor: pointer; transition: background 160ms, border-color 160ms; }
+#world-app .world-arrow:hover { background: #2c4249; border-color: var(--world-accent); }
+#world-app button:disabled { opacity: 0.35; cursor: default; }
+.world-counter { color: var(--world-muted); font-size: 11px; font-variant-numeric: tabular-nums; letter-spacing: 0.1em; }
+.world-nav { position: absolute; bottom: max(56px, calc(env(safe-area-inset-bottom) + 35px)); left: 7%; right: 7%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+.world-nav button { position: relative; min-height: 55px; padding: 20px 0 0; background: none; border: 0; color: var(--world-muted); text-align: left; cursor: pointer; transition: color 160ms; }
+.world-nav button:hover, .world-nav button[aria-current="true"] { color: var(--world-ink); }
+.nav-track { position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--world-line); }
+.nav-track i { display: block; height: 2px; width: 0; background: var(--world-accent); transition: width 350ms ease; }
+[aria-current="true"] .nav-track i { width: 100%; }
+.nav-number { display: inline-block; margin-right: 18px; color: #adc3c8; font-size: 11px; font-variant-numeric: tabular-nums; }
+.selector-hint { position: absolute; bottom: max(12px, env(safe-area-inset-bottom)); left: 7%; right: 7%; margin: 0; color: #bccbd0; font-size: 12px; }
+.selector-hint span { float: right; }
+.world-back { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--world-line); border-radius: 6px; color: var(--world-ink); text-decoration: none; background: #172630; pointer-events: auto; font-size: 12px; }
+.world-back:hover { background: #2b3d46; border-color: #7d9e9b; }
+.store-back { position: absolute; top: max(20px, env(safe-area-inset-top)); left: 20px; }
+.world-loading { position: fixed; z-index: 20; color: #e9efec; font: 14px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: var(--world-bg, #111c25); pointer-events: auto; }
+.world-loading p { margin: 8px 0 0; letter-spacing: 0.05em; }
+/* 限制诊断长日志占用，失败页的重试和返回始终可达。 */
+.scene-error-reason, .scene-error-details { max-width: min(100%, 900px); max-height: 25vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.world-loading h1 { font-size: 24px; }
+.world-loading small { color: var(--world-muted, #bcc9ce); }
+.world-loading a { color: var(--world-accent); padding: 10px; }
+.loading-orbit { width: 46px; height: 46px; border: 1px solid #3a5058; border-top-color: var(--world-accent, #b8e0cf); border-radius: 50%; animation: loading-orbit 1.8s linear infinite; }
+
+/* 宇宙界面为模型划出独立观察区域，面板与工具不覆盖主体。 */
+.galaxy-shell { background: #080f19; }
+.galaxy-header { position: absolute; top: max(20px, env(safe-area-inset-top)); left: 28px; right: 28px; display: flex; align-items: center; gap: 24px; }
+.galaxy-header h1 { font-size: 18px; font-weight: 500; letter-spacing: -0.02em; margin: 0; }
+.galaxy-header > span { margin-left: auto; font-size: 12px; color: var(--world-muted); }
+.galaxy-viewport { position: absolute; inset: 85px 20px 170px 300px; }
+.scale-nav { position: absolute; top: 92px; left: 330px; display: flex; gap: 4px; padding: 3px; background: #14212d; border: 1px solid #2e414e; border-radius: 8px; }
+.scale-nav button, .galaxy-toolbar button, .body-nav button { min-height: 44px; padding: 9px 15px; background: transparent; color: var(--world-muted); border: 1px solid transparent; border-radius: 4px; cursor: pointer; transition: color 150ms, background 150ms; white-space: nowrap; }
+.scale-nav button:hover, .galaxy-toolbar button:hover, .body-nav button:hover { background: #223540; color: var(--world-ink); }
+.scale-nav button[aria-pressed="true"], .body-nav button[aria-pressed="true"] { color: var(--world-accent); border-color: #668d87; background: #203b3b; }
+.body-info { position: absolute; top: 100px; left: 28px; width: 245px; }
+.body-info details { border-bottom: 1px solid var(--world-line); }
+.body-info summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 48px; list-style: none; color: var(--world-ink); font-size: 16px; }
+.body-info summary::-webkit-details-marker { display: none; }
+.body-info summary > span:last-child { font-size: 18px; color: var(--world-muted); }
+.body-info details[open] summary > span:last-child { transform: rotate(45deg); }
+.info-content { padding: 4px 0 15px; max-height: calc(100dvh - 280px); overflow-y: auto; scrollbar-width: thin; }
+.body-type { color: var(--world-accent); font-size: 12px; }
+.body-info dl { display: grid; gap: 5px; margin: 24px 0; font-size: 12px; }
+.body-info dt { color: #8ea6b3; margin-top: 8px; }
+.body-info dd { margin: 0; font-variant-numeric: tabular-nums; }
+.body-description { color: var(--world-muted); font-size: 13px; line-height: 1.9; }
+.flight-status { position: absolute; left: 330px; bottom: 151px; font-size: 12px; color: #c0cfd8; pointer-events: none; }
+.galaxy-toolbar { position: absolute; bottom: 91px; left: 28px; right: 28px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.galaxy-toolbar button { border-color: var(--world-line); font-size: 12px; }
+.galaxy-toolbar button[aria-pressed="true"] { color: var(--world-accent); background: #203238; }
+.galaxy-toolbar label { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--world-muted); margin: 0 8px; }
+.galaxy-toolbar select { padding: 10px 7px; min-height: 44px; background: #16232e; color: var(--world-ink); border: 1px solid var(--world-line); border-radius: 4px; }
+.body-nav { position: absolute; left: 28px; right: 28px; bottom: max(22px, env(safe-area-inset-bottom)); display: flex; justify-content: center; gap: 7px; border-top: 1px solid #293a46; padding-top: 12px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.body-nav button { flex: 0 0 auto; font-size: 12px; }
+.galaxy-help { position: absolute; right: 30px; bottom: 150px; max-width: calc(100% - 60px); margin: 0; padding: 16px 20px; border: 1px solid #506671; border-radius: 8px; background: #162631; color: var(--world-muted); font-size: 12px; line-height: 2; box-shadow: 0 15px 40px #0005; }
+
+@keyframes copy-arrive { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes loading-orbit { to { transform: rotate(360deg); } }
+@media (max-width: 1000px) and (min-width: 701px) {
+  .selector-copy { left: 5%; width: 32%; }
+  .selector-viewport { left: 28%; }
+  .body-info { width: 210px; left: 20px; }
+  .galaxy-viewport { left: 245px; }
+  .scale-nav, .flight-status { left: 255px; }
+  .galaxy-toolbar { gap: 2px; }
+  .galaxy-toolbar button { padding: 8px 10px; }
+  .body-nav { justify-content: flex-start; }
+}
+@media (max-width: 700px) {
+  .selector-header { top: max(22px, env(safe-area-inset-top)); left: 6%; right: 6%; }
+  .selector-viewport { inset: 8% -5% 36% -5%; }
+  .selector-copy { left: 7%; right: 7%; top: auto; bottom: 133px; width: auto; }
+  .selector-copy h1 { font-size: 36px; margin-bottom: 10px; }
+  .world-caption { font-size: 11px; margin-bottom: 8px; }
+  .world-description { font-size: 12px; max-width: 28em; margin: 0 0 17px; line-height: 1.7; }
+  .selector-copy small { display: none; }
+  #world-app .world-button { min-height: 46px; padding: 10px 18px; gap: 30px; font-size: 13px; }
+  .selector-controls { right: 7%; bottom: 133px; gap: 8px; }
+  .world-counter { display: none; }
+  #world-app .world-arrow { width: 44px; height: 44px; }
+  .world-nav { left: 7%; right: 7%; bottom: max(49px, calc(env(safe-area-inset-bottom) + 32px)); gap: 15px; }
+  .world-nav button { font-size: 12px; padding-top: 14px; min-height: 47px; }
+  .nav-number { display: none; }
+  .selector-hint { font-size: 12px; bottom: max(14px, env(safe-area-inset-bottom)); }
+  .selector-hint span { display: none; }
+  .store-back { left: 12px; top: auto; bottom: max(16px, env(safe-area-inset-bottom)); }
+  .galaxy-header { left: 12px; right: 12px; top: max(12px, env(safe-area-inset-top)); gap: 14px; flex-wrap: wrap; }
+  .galaxy-header h1 { font-size: 16px; }
+  .galaxy-header > span { font-size: 12px; position: absolute; top: 50px; right: 0; }
+  .galaxy-header .world-back { padding: 8px 10px; }
+  .galaxy-viewport { inset: 150px 0 calc(230px + env(safe-area-inset-bottom)); }
+  .scale-nav { left: 12px; top: 92px; right: 12px; justify-content: center; }
+  .scale-nav button { flex: 1; padding: 8px; font-size: 12px; }
+  .body-info { top: auto; bottom: calc(174px + env(safe-area-inset-bottom)); left: 16px; right: 16px; width: auto; z-index: 1; background: #101d29; border-radius: 6px; padding: 0 12px; }
+  .galaxy-shell:has(.body-info details[open]) .galaxy-viewport { bottom: calc(365px + env(safe-area-inset-bottom)); }
+  .body-info summary { font-size: 13px; min-height: 44px; }
+  .info-content { max-height: 135px; padding-bottom: 10px; }
+  .body-info dl { grid-template-columns: 62px 1fr; margin: 12px 0; }
+  .body-info dt { margin: 0; }
+  .body-description, .body-type { font-size: 12px; margin: 8px 0; }
+  .flight-status { left: 17px; right: 17px; bottom: calc(225px + env(safe-area-inset-bottom)); font-size: 12px; text-align: center; }
+  .galaxy-toolbar { bottom: calc(76px + env(safe-area-inset-bottom)); left: 12px; right: 12px; gap: 4px; flex-wrap: wrap; }
+  .galaxy-toolbar button { min-height: 44px; padding: 8px 10px; font-size: 11px; }
+  .galaxy-toolbar select { min-height: 44px; padding: 6px; }
+  .galaxy-toolbar label { margin: 0 2px; gap: 4px; font-size: 11px; }
+  .body-nav { left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); gap: 3px; padding-top: 7px; justify-content: flex-start; }
+  .body-nav button { padding: 8px 13px; }
+  .galaxy-help { z-index: 2; left: 16px; right: 16px; bottom: calc(224px + env(safe-area-inset-bottom)); max-width: none; padding: 12px; font-size: 11px; }
+}
+@media (min-width: 701px) and (max-height: 580px) {
+  .selector-copy { top: 24%; bottom: auto; }
+  .selector-copy h1 { font-size: 30px; margin-bottom: 10px; }
+  .world-caption { margin-bottom: 8px; }
+  .world-description { margin-bottom: 14px; font-size: 12px; }
+  .selector-copy small { display: none; }
+  .selector-controls { bottom: 24%; }
+  .selector-viewport { bottom: 18%; }
+  .galaxy-header { top: 8px; }
+  .body-info { top: 75px; bottom: auto; }
+  .info-content { max-height: 150px; }
+  .scale-nav { top: 65px; }
+  .galaxy-viewport { top: 62px; bottom: 145px; }
+  .galaxy-toolbar { bottom: 75px; }
+  .body-nav { bottom: 10px; }
+  .flight-status { bottom: 132px; }
+}
+
+/* 小屏竖屏缩紧预览边界，展开资料时仍保留主体空间。 */
+@media (max-width: 700px) and (max-height: 660px) and (orientation: portrait) {
+  .selector-viewport { bottom: 44%; }
+  .body-info .info-content { max-height: 90px; }
+  .galaxy-shell:has(.body-info details[open]) .galaxy-viewport { bottom: calc(320px + env(safe-area-inset-bottom)); }
+}
+/* 横屏手机并排资料与画布，工具横向滚动，保留可用的三维观察区。 */
+@media (max-width: 700px) and (max-height: 580px) and (orientation: landscape) {
+  .selector-copy { left: 5%; width: 33%; right: auto; }
+  .selector-viewport { left: 32%; right: -5%; top: 10%; bottom: 18%; }
+  .selector-controls { bottom: 26%; }
+  .galaxy-viewport, .galaxy-shell:has(.body-info details[open]) .galaxy-viewport { left: 210px; top: 113px; bottom: 130px; }
+  .scale-nav { left: 210px; top: 65px; }
+  .body-info { left: 12px; right: auto; top: 75px; bottom: auto; width: 185px; }
+  .info-content { max-height: 130px; }
+  .galaxy-toolbar { left: 210px; bottom: 70px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: thin; }
+  .galaxy-toolbar button, .galaxy-toolbar label { flex: 0 0 auto; }
+  .flight-status { left: 210px; bottom: 120px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #world-app *, #world-app *::before, #world-app *::after { animation: none !important; transition: none !important; }
+}
+
+/* 仅包装便利店设置，不改原公共面板及其业务样式。 */
+.store-settings { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 20px; width: 272px; pointer-events: auto; font: 13px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif; }
+.store-settings > summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 44px; padding: 10px 15px; border: 1px solid #607b83; border-radius: 8px; color: #dbe8e8; background: #182a33; cursor: pointer; list-style: none; }
+.store-settings > summary::-webkit-details-marker { display: none; }
+.store-settings > summary::after { content: '展开 ＋'; color: #b8e0cf; }
+.store-settings[open] > summary::after { content: '收起 −'; }
+.store-settings > summary:focus-visible { outline: 2px solid #b8e0cf; outline-offset: 3px; }
+.store-settings > .interaction-panel { position: static; width: 100%; max-width: none; max-height: calc(100dvh - 92px); margin-top: 8px; }
+.store-back { z-index: 3; }
+@media (max-width: 700px) {
+  .store-settings { right: 12px; width: min(320px, calc(100vw - 24px)); }
+  .store-settings:not([open]) { width: 160px; }
+  .store-settings > .interaction-panel { max-height: min(58dvh, calc(100dvh - 155px)); padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .world-loading .loading-orbit { animation: none; }
+}
+
+/* 诊断仅显式开启时存在；透传全部指针，不遮挡太阳或行星点选，可用键盘滚动。 */
+.galaxy-pick-debug { position: absolute; left: 28px; bottom: 180px; z-index: 3; width: 245px; max-height: min(45dvh, 480px); margin: 0; padding: 10px; overflow: auto; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--world-ink); background: rgb(16 29 41 / 92%); border: 1px solid var(--world-line); border-radius: 6px; font: 11px/1.4 Consolas, monospace; }
+@media (max-width: 1000px) and (min-width: 701px) {
+  .galaxy-pick-debug { left: 20px; width: 210px; }
+}
+@media (max-width: 700px) {
+  .galaxy-pick-debug { left: auto; right: 12px; top: 12px; bottom: auto; width: min(240px, calc(100% - 24px)); max-height: 96px; }
+}
