@@ -3,7 +3,8 @@ import type { MountedScene } from '../app/firstFrame';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { selectorHash } from '../app/route';
 import { createRuntime } from './runtime';
-import { BODIES, seededRandom, spiralPositions } from './catalog';
+import { BODIES } from './catalog';
+import { createGalaxyField } from './galaxyField';
 import { createPlanet } from './planet';
 import { updateFlightPose } from './flight';
 import { bindBodyPicking, showBodyInfo } from './picking';
@@ -18,7 +19,7 @@ export function mount(root: HTMLElement): MountedScene {
       <header class="galaxy-header"><a class="world-back" href="${selectorHash('galaxy')}">← 返回世界选择</a><h1>宇宙漫游</h1><span>可视化，非真实比例</span></header>
       <div class="galaxy-viewport"></div>
       <nav class="scale-nav" aria-label="观察尺度"><button type="button" data-scale="earth" data-initial-focus>地球近景</button><button type="button" data-scale="solar">太阳系</button><button type="button" data-scale="galaxy">银河</button></nav>
-      <aside class="body-info"><details><summary><span class="info-summary">地球 · Earth</span><span aria-hidden="true">＋</span></summary><div class="info-content"><p class="body-type"></p><dl><dt>直径</dt><dd class="body-diameter"></dd><dt>公转周期</dt><dd class="body-period"></dd></dl><p class="body-description"></p></div></details></aside>
+      <aside class="body-info"><details><summary><span class="info-summary">地球 · Earth</span><span aria-hidden="true">＋</span></summary><div class="info-content"><p class="body-type"></p><dl><dt>直径</dt><dd class="body-diameter"></dd><dt>公转周期</dt><dd class="body-period"></dd></dl><p class="body-description"></p><p class="texture-credit">行星贴图 © <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">Solar System Scope</a> / INOVE · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p></div></details></aside>
       <div class="flight-status" role="status" aria-live="polite"></div>
       <div class="galaxy-toolbar" role="group" aria-label="漫游控制">
         <button type="button" class="pause-time" aria-pressed="false">暂停</button>
@@ -41,7 +42,7 @@ export function mount(root: HTMLElement): MountedScene {
     const sunLight = new THREE.PointLight('#fff0da', 3, 0, 0);
     scene.add(sunLight);
     const planets = BODIES.map((definition) => {
-      const model = createPlanet(definition); scene.add(model.root);
+      const model = createPlanet(definition, signal, definition.id === 'earth'); scene.add(model.root);
       return { definition, ...model };
     });
     const byId = new Map(planets.map((planet) => [planet.definition.id, planet]));
@@ -54,28 +55,9 @@ export function mount(root: HTMLElement): MountedScene {
     const moonOrbit = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 97 }, (_, i) => new THREE.Vector3(Math.cos(i / 96 * Math.PI * 2) * 3.4, Math.sin(i / 96 * Math.PI * 2) * 0.2, Math.sin(i / 96 * Math.PI * 2) * 3.4))), new THREE.LineBasicMaterial({ color: '#7d9bad', transparent: true, opacity: 0.3 }));
     orbits.add(moonOrbit);
 
-    // 银河使用一次 Points 绘制；颜色与透明度随观察尺度变化。
-    const starsGeometry = new THREE.BufferGeometry();
-    starsGeometry.setAttribute('position', new THREE.BufferAttribute(spiralPositions(14000), 3));
-    const random = seededRandom(48);
-    const colors = new Float32Array(14000 * 3);
-    const starColor = new THREE.Color();
-    for (let i = 0; i < 14000; i++) {
-      starColor.set(random() > 0.7 ? '#e3c5a1' : '#a6c8e6').multiplyScalar(0.55 + random() * 1.1);
-      colors.set([starColor.r, starColor.g, starColor.b], i * 3);
-    }
-    starsGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const starsMaterial = new THREE.PointsMaterial({ size: 12, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false });
-    /** 将方形点裁成柔和星点，不依赖外部精灵贴图。 */
-    starsMaterial.onBeforeCompile = (shader): void => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', 'float starRadius = length(gl_PointCoord - vec2(0.5)) * 2.0;\nif (starRadius > 1.0) discard;\ndiffuseColor.a *= pow(1.0 - starRadius, 1.5);\n#include <opaque_fragment>');
-    };
-    scene.add(new THREE.Points(starsGeometry, starsMaterial));
-    // 中心星团有体积感，仍是扁盘分布，不添加球壳背景。
-    const nucleusMaterial = new THREE.PointsMaterial({ size: 8, color: '#edd8b3', transparent: true, opacity: 0.5, depthWrite: false });
-    nucleusMaterial.onBeforeCompile = starsMaterial.onBeforeCompile;
-    const nucleus = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(spiralPositions(2500, 12).map((value, index) => value * (index % 3 === 1 ? 2 : 0.06)), 3)), nucleusMaterial);
-    scene.add(nucleus);
+    // 连续星盘、尘埃与核球沿用 runtime 的统一释放。
+    const galaxyField = createGalaxyField(matchMedia('(max-width: 700px)').matches);
+    scene.add(galaxyField.root);
     controls = new OrbitControls(camera, renderer.domElement);
     const orbitControls = controls;
     orbitControls.enableDamping = !reduced.matches;
@@ -158,6 +140,7 @@ export function mount(root: HTMLElement): MountedScene {
     function focusBody(id: string): void {
       showBody(id);
       const planet = byId.get(id)!;
+      planet.loadTextures();
       const framing = camera.aspect < 1 ? 1.5 : 1;
       fly(planet.root.position, planet.definition.radius * (id === 'saturn' ? 8 : 4.8) * framing, id);
       status.textContent = '正在飞近' + planet.definition.name + ' · 拖拽或缩放可接管';
@@ -168,10 +151,11 @@ export function mount(root: HTMLElement): MountedScene {
     function preset(scale: string): void {
       if (scale === 'earth') focusBody('earth');
       else {
+        planets.forEach((planet) => planet.loadTextures());
         const distance = scale === 'solar' ? 350 : 17500;
         fly(origin, distance * (camera.aspect < 1 ? 1.3 : 1));
         if (flight) flight.offset.set(0.45, 0.78, 0.65).normalize();
-        status.textContent = scale === 'solar' ? '太阳系全景 · 滚轮可连续缩放' : '银河全景 · 四条旋臂与中央星团';
+        status.textContent = scale === 'solar' ? '太阳系全景 · 滚轮可连续缩放' : '银河全景 · 旋臂、尘埃与温暖核球';
       }
       scaleButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.scale === scale)));
     }
@@ -266,10 +250,9 @@ export function mount(root: HTMLElement): MountedScene {
       orbitControls.update();
       avoidCollisions();
       camera.lookAt(orbitControls.target);
-      // 近景星点收敛成背景，远景才显出完整旋臂。
-      const distance = camera.position.length();
-      nucleusMaterial.opacity = THREE.MathUtils.lerp(0.015, 0.5, THREE.MathUtils.smoothstep(distance, 200, 6000));
-      starsMaterial.opacity = THREE.MathUtils.lerp(0.08, 0.95, THREE.MathUtils.smoothstep(distance, 200, 6000));
+      galaxyField.update(camera, renderer.domElement.height);
+      // 自由缩放也触发按需加载，不只依赖预设按钮。
+      if (camera.position.length() > 150) planets.forEach((planet) => planet.loadTextures());
     });
     return { ready: runtime.ready, failure: runtime.failure, dispose: () => { orbitControls.removeEventListener('start', takeOver); orbitControls.dispose(); runtime.dispose(); } };
   } catch (error) {

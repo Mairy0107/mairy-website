@@ -11,7 +11,7 @@ import { BODIES } from './catalog';
 import { createPlanet } from './planet';
 
 const ENTRIES = [
-  { title: '宇宙星系', caption: '从一颗蓝色星球出发', description: '掠过昼夜的边界，穿行太阳系，直到银河展开。', action: '进入宇宙漫游', detail: '地球 · 太阳系 · 银河' },
+  { title: '宇宙星系', caption: '从一颗蓝色星球出发', description: '掠过昼夜的边界，穿行太阳系，直到银河展开。', action: '进入宇宙漫游', detail: '昼夜地球 · 太阳系 · 旋涡银河' },
   { title: '雨夜便利店', caption: '为日常，留一盏灯', description: '雨落在街角。转动这座小小世界，推门走进温暖。', action: '进入便利店', detail: '天气 · 物件 · 街角光影' },
   { title: '通信之所', caption: '让对话，有一个抵达之处', description: '穿过通信舱的光环，前往 Mairy 聊天室。', action: '进入聊天室', detail: '连接现有 Mairy 聊天室' },
 ];
@@ -75,7 +75,7 @@ export function mount(root: HTMLElement, initial: World = 'galaxy'): MountedScen
       <header class="selector-header"><span class="wordmark">Mairy<span aria-hidden="true"> / </span></span><span>在世界之间</span></header>
       <div class="selector-viewport" role="group" aria-label="拖拽或滑动切换三维舞台"></div>
       <div class="selector-copy" aria-live="polite">
-        ${ENTRIES.map((entry, i) => `<article data-entry="${i}" ${WORLDS[i] === initial ? '' : 'hidden'}><p class="world-caption">${entry.caption}</p><h1>${entry.title}</h1><p class="world-description">${entry.description}</p><button class="world-button enter-world" type="button" ${WORLDS[i] === initial ? 'data-initial-focus' : ''}>${entry.action}<span aria-hidden="true">↗</span></button><small>${entry.detail}</small></article>`).join('')}
+        ${ENTRIES.map((entry, i) => `<article data-entry="${i}" ${WORLDS[i] === initial ? '' : 'hidden'}><p class="world-caption">${entry.caption}</p><h1>${entry.title}</h1><p class="world-description">${entry.description}</p><button class="world-button enter-world" type="button" ${WORLDS[i] === initial ? 'data-initial-focus' : ''}>${entry.action}<span aria-hidden="true">↗</span></button><small>${entry.detail}</small>${i === 0 ? '<p class="texture-credit">行星贴图 © <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">Solar System Scope</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>' : ''}</article>`).join('')}
       </div>
       <div class="selector-controls"><button type="button" class="world-arrow previous-world" aria-label="上一个世界">←</button><span class="world-counter" aria-hidden="true"></span><button type="button" class="world-arrow next-world" aria-label="下一个世界">→</button></div>
       <nav class="world-nav" aria-label="选择目的地">${ENTRIES.map((entry, i) => `<button type="button" data-world="${i}"><span class="nav-track"><i></i></span><span class="nav-number">0${i + 1}</span>${entry.title}</button>`).join('')}</nav>
@@ -103,9 +103,9 @@ export function mount(root: HTMLElement, initial: World = 'galaxy'): MountedScen
       ring.rotation.x = Math.PI / 2; ring.position.y = -0.25; group.add(ring);
       return group;
     });
-    const earth = createPlanet({ ...BODIES[3], radius: 2.7 });
+    const earth = createPlanet({ ...BODIES[3], radius: 2.7 }, signal);
     earth.root.position.y = 3; earth.root.rotation.z = 0.15; stages[0].add(earth.root);
-    const moon = createPlanet({ ...BODIES[9], radius: 0.5 }); moon.root.position.set(4, 3.4, 0); stages[0].add(moon.root);
+    const moon = createPlanet({ ...BODIES[9], radius: 0.5 }, signal, false); moon.root.position.set(4, 3.4, 0); stages[0].add(moon.root);
     const orbit = new THREE.Mesh(new THREE.TorusGeometry(4.4, 0.012, 6, 100), new THREE.MeshBasicMaterial({ color: '#7a9eab', transparent: true, opacity: 0.6 }));
     orbit.rotation.x = 1.1; orbit.position.y = 3; stages[0].add(orbit);
     // 直接复用原店的精细建筑；预览不运行天气、反射和交互模拟。
@@ -212,8 +212,9 @@ export function mount(root: HTMLElement, initial: World = 'galaxy'): MountedScen
       camera.position.set(x + 9, 7.2, 15);
       look.set(x, 2, 0); camera.lookAt(look);
       stages.forEach((stage, i) => { stage.visible = Math.abs(i - position) < 1.15; });
+      earth.update(reduced.matches ? 0 : delta * 1.8, direction);
+      if (index === 0) moon.loadTextures();
       if (!reduced.matches) {
-        earth.update(delta * 1.8, direction);
         terminal.getObjectByName('signal-core')!.rotation.y += delta * 0.22;
       }
     });

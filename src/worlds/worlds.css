@@ -60,7 +60,7 @@
 /* 宇宙界面为模型划出独立观察区域，面板与工具不覆盖主体。 */
 .galaxy-shell { background: #080f19; }
 .galaxy-header { position: absolute; top: max(20px, env(safe-area-inset-top)); left: 28px; right: 28px; display: flex; align-items: center; gap: 24px; }
-.galaxy-header h1 { font-size: 18px; font-weight: 500; letter-spacing: -0.02em; margin: 0; }
+.galaxy-header h1 { font-size: 20px; font-weight: 500; letter-spacing: -0.02em; margin: 0; }
 .galaxy-header > span { margin-left: auto; font-size: 12px; color: var(--world-muted); }
 .galaxy-viewport { position: absolute; inset: 85px 20px 170px 300px; }
 .scale-nav { position: absolute; top: 92px; left: 330px; display: flex; gap: 4px; padding: 3px; background: #14212d; border: 1px solid #2e414e; border-radius: 8px; }
@@ -76,7 +76,7 @@
 .info-content { padding: 4px 0 15px; max-height: calc(100dvh - 280px); overflow-y: auto; scrollbar-width: thin; }
 .body-type { color: var(--world-accent); font-size: 12px; }
 .body-info dl { display: grid; gap: 5px; margin: 24px 0; font-size: 12px; }
-.body-info dt { color: #8ea6b3; margin-top: 8px; }
+.body-info dt { color: #b7c7d1; margin-top: 8px; }
 .body-info dd { margin: 0; font-variant-numeric: tabular-nums; }
 .body-description { color: var(--world-muted); font-size: 13px; line-height: 1.9; }
 .flight-status { position: absolute; left: 330px; bottom: 151px; font-size: 12px; color: #c0cfd8; pointer-events: none; }
@@ -209,4 +209,40 @@
 }
 @media (max-width: 700px) {
   .galaxy-pick-debug { left: auto; right: 12px; top: 12px; bottom: auto; width: min(240px, calc(100% - 24px)); max-height: 96px; }
+}
+
+/* 宇宙 HUD 复用原色板，无模糊支持时保留实底对比度。 */
+.galaxy-shell { --hud-surface: #14222f; --hud-border: rgb(185 211 219 / 20%); }
+.galaxy-shell .scale-nav, .galaxy-shell .body-info, .galaxy-shell .galaxy-help,
+.galaxy-shell .galaxy-toolbar, .galaxy-shell .body-nav { background: var(--hud-surface); border: 1px solid var(--hud-border); box-shadow: 0 8px 24px #0002, inset 0 1px 0 #ffffff06; }
+.galaxy-shell .body-info { padding: 0 14px; border-radius: 10px; }
+.galaxy-shell .body-info details { border: 0; }
+.galaxy-shell .info-summary { letter-spacing: -0.02em; font-weight: 500; }
+.galaxy-shell .body-description { color: #c9d4dc; line-height: 1.9; }
+.galaxy-shell .galaxy-toolbar { border-radius: 8px; padding: 4px; }
+.galaxy-shell .body-nav { border-radius: 8px; padding: 5px; }
+.galaxy-shell .flight-status { color: #d4dee5; line-height: 1.7; }
+.galaxy-shell .galaxy-help { color: #d4dee5; }
+.galaxy-shell :is(button, select, summary, a):focus-visible { outline: 2px solid var(--world-accent); outline-offset: 2px; }
+.texture-credit { color: #afc0ca; font-size: 11px; line-height: 1.7; margin: 18px 0 10px; }
+.texture-credit a { color: #c5d6df; text-underline-offset: 3px; pointer-events: auto; }
+.texture-credit a:hover { color: #ecf4f2; }
+.selector-copy .texture-credit { max-width: 28em; font-size: 10px; }
+/* 用户允许且浏览器支持时才启用克制玻璃。 */
+@supports (backdrop-filter: blur(12px)) {
+  @media (prefers-reduced-transparency: no-preference) {
+    .galaxy-shell .scale-nav, .galaxy-shell .body-info, .galaxy-shell .galaxy-help,
+    .galaxy-shell .galaxy-toolbar, .galaxy-shell .body-nav { background: rgb(16 29 42 / 88%); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .galaxy-shell .scale-nav, .galaxy-shell .body-info, .galaxy-shell .galaxy-help,
+  .galaxy-shell .galaxy-toolbar, .galaxy-shell .body-nav { background: #14222f; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@media (max-width: 700px) {
+  .selector-copy .texture-credit { margin: 8px 0 0; font-size: 10px; }
+  .galaxy-shell .galaxy-toolbar { padding: 0; border: 0; box-shadow: none; background: none; backdrop-filter: none; }
+  .galaxy-shell .galaxy-toolbar button, .galaxy-shell .galaxy-toolbar select { background: var(--hud-surface); }
+  .galaxy-shell .body-nav { padding: 3px; }
+  .galaxy-shell .body-info { padding: 0 12px; }
 }

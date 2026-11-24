@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { seededRandom } from './catalog';
 import type { BodyDefinition } from './catalog';
 import { generateEarthMaps, noise3 } from './earthTerrain';
+import { createBodyTextureLoader } from './bodyTextures';
+import { bodyVertex, earthFragment, cloudFragment, atmosphereFragment, coronaFragment } from './earthShaders';
 
 /** 将本地像素缓冲上传为纹理；高度与粗糙度保持线性数据。 */
 function earthTextures() {
@@ -14,8 +16,8 @@ function earthTextures() {
     if (!context) throw new Error('无法生成本地地球纹理');
     context.putImageData(new ImageData(pixels[key], width, height), 0, 0);
     const texture = new THREE.CanvasTexture(canvas);
-    if (key !== 'height' && key !== 'roughness') texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
+    if (key === 'day' || key === 'night') texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
     texture.wrapS = THREE.RepeatWrapping;
     textures[key] = texture;
   }
@@ -57,40 +59,52 @@ function moonTexture(): THREE.CanvasTexture {
 }
 
 /** 创建可自转天体；地球附加背日夜灯、独立云层与蓝色大气。 */
-export function createPlanet(body: BodyDefinition) {
+export function createPlanet(body: BodyDefinition, signal?: AbortSignal, eager = true) {
   const root = new THREE.Group();
   const sunDirection = new THREE.Vector3(-1, 0.15, 0.4).normalize();
-  const geometry = new THREE.SphereGeometry(body.radius, 64, 40);
+  const load = createBodyTextureLoader(root, signal);
+  let requested = false;
+  const geometry = new THREE.SphereGeometry(body.radius, body.id === 'earth' ? 96 : 64, 64);
   const material = new THREE.MeshStandardMaterial({ color: body.color, roughness: 0.88 });
-  const surface = new THREE.Mesh(geometry, material);
+  const surface = new THREE.Mesh<THREE.SphereGeometry, THREE.Material>(geometry, material);
   surface.userData.bodyId = body.id;
   root.add(surface);
   let clouds: THREE.Mesh | undefined;
+  let earthMaterial: THREE.ShaderMaterial | undefined;
+  let cloudMaterial: THREE.ShaderMaterial | undefined;
   if (body.id === 'sun') {
-    material.emissive.set('#ffac3c'); material.emissiveIntensity = 2.2;
+    material.emissive.set('#ffbc75'); material.emissiveIntensity = 0.9; material.color.set('#7d3514');
+    // 分层日冕在日盘外衰减，避免中心过曝。
+    for (const scale of [1.12, 1.48, 2.0]) {
+      const corona = new THREE.ShaderMaterial({ vertexShader: bodyVertex,
+        fragmentShader: coronaFragment,
+        uniforms: { uScale: { value: scale } },
+        side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      root.add(new THREE.Mesh(new THREE.SphereGeometry(body.radius * scale, 48, 32), corona));
+    }
   } else if (body.id === 'earth') {
     let textures: ReturnType<typeof earthTextures> | undefined;
-    try { textures = earthTextures(); } catch { /* 纹理生成失败仍保留纯色海洋与大气。 */ }
-    if (textures) {
-      material.color.set('#ffffff'); material.map = textures.day;
-      material.bumpMap = textures.height; material.bumpScale = body.radius * 0.018;
-      material.roughnessMap = textures.roughness; material.roughness = 1;
-      material.emissive.set('#fff2da'); material.emissiveMap = textures.night; material.emissiveIntensity = 0.8;
-      /** 将夜灯约束在背日半球，避免白昼城市也发光。 */
-      material.onBeforeCompile = (shader): void => {
-        shader.uniforms.uSunDirection = { value: sunDirection };
-        shader.vertexShader = 'varying vec3 vEarthNormal;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvEarthNormal = normalize(mat3(modelMatrix) * normal);');
-        shader.fragmentShader = 'varying vec3 vEarthNormal;\nuniform vec3 uSunDirection;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 - smoothstep(-0.18, 0.12, dot(normalize(vEarthNormal), uSunDirection));');
-      };
-      clouds = new THREE.Mesh(new THREE.SphereGeometry(body.radius * 1.018, 64, 40), new THREE.MeshStandardMaterial({ map: textures.clouds, transparent: true, opacity: 0.8, depthWrite: false, roughness: 1 }));
-      root.add(clouds);
-    }
-    const atmosphere = new THREE.MeshStandardMaterial({ color: '#749fc4', emissive: '#45739c', emissiveIntensity: 0.5, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
-    /** 以菲涅耳衰减保留柔和的大气边缘，兼容标准材质的对数深度。 */
-    atmosphere.onBeforeCompile = (shader): void => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', 'diffuseColor.a *= pow(1.0 - abs(dot(geometryNormal, geometryViewDir)), 2.4);\n#include <opaque_fragment>');
-    };
-    root.add(new THREE.Mesh(new THREE.SphereGeometry(body.radius * 1.035, 64, 40), atmosphere));
+    try { textures = earthTextures(); } catch { /* 无 canvas 时仍保留海洋色降级。 */ }
+    // 无 canvas 的极端环境使用单像素海洋；正常降级使用 earthTerrain。
+    const ocean = new THREE.DataTexture(new Uint8Array([15, 55, 95, 255]), 1, 1); ocean.needsUpdate = true;
+    root.userData.ownedTextures.add(ocean);
+    if (textures) Object.values(textures).forEach((texture) => root.userData.ownedTextures.add(texture));
+    earthMaterial = new THREE.ShaderMaterial({
+      vertexShader: bodyVertex, fragmentShader: earthFragment,
+      uniforms: { uDay: { value: textures?.day ?? ocean }, uNight: { value: textures?.night ?? ocean },
+        uNormal: { value: ocean }, uSpecular: { value: ocean }, uHasNormal: { value: 0 }, uHasSpecular: { value: 0 }, uSunDirection: { value: sunDirection } },
+    });
+    surface.material = earthMaterial; material.dispose();
+    cloudMaterial = new THREE.ShaderMaterial({ vertexShader: bodyVertex, fragmentShader: cloudFragment,
+      uniforms: { uClouds: { value: textures?.clouds ?? ocean }, uFallback: { value: 1 }, uTime: { value: 0 }, uSunDirection: { value: sunDirection } },
+      transparent: true, depthWrite: false,
+    });
+    clouds = new THREE.Mesh(new THREE.SphereGeometry(body.radius * 1.012, 80, 48), cloudMaterial); root.add(clouds);
+    const atmosphere = new THREE.ShaderMaterial({ vertexShader: bodyVertex, fragmentShader: atmosphereFragment,
+      uniforms: { uSunDirection: { value: sunDirection } }, side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    root.add(new THREE.Mesh(new THREE.SphereGeometry(body.radius * 1.045, 80, 48), atmosphere));
   } else if (body.id === 'moon') {
     try {
       material.map = moonTexture(); material.color.set('#ffffff');
@@ -115,19 +129,53 @@ export function createPlanet(body: BodyDefinition) {
       }
     } catch { /* 保留可交互的纯色行星。 */ }
   }
+  const ringMaterials: THREE.MeshStandardMaterial[] = [];
   if (body.id === 'saturn') {
     const rings = new THREE.Group(); rings.rotation.x = -Math.PI / 2 + 0.38;
     for (const [inner, outer, opacity] of [[1.4, 1.75, 0.65], [1.8, 2.15, 0.42], [2.2, 2.35, 0.2]]) {
-      rings.add(new THREE.Mesh(new THREE.RingGeometry(body.radius * inner, body.radius * outer, 100), new THREE.MeshStandardMaterial({ color: '#c9b98e', side: THREE.DoubleSide, transparent: true, opacity, roughness: 1 })));
+      const ringGeometry = new THREE.RingGeometry(body.radius * inner, body.radius * outer, 160);
+      const uv = ringGeometry.getAttribute('uv'), position = ringGeometry.getAttribute('position');
+      // SSS 环图横轴映射径向，三段环保留细缝。
+      for (let i = 0; i < position.count; i++) uv.setXY(i, (Math.hypot(position.getX(i), position.getY(i)) / body.radius - 1.4) / 0.95, 0.5);
+      const ringMaterial = new THREE.MeshStandardMaterial({ color: '#c9b98e', side: THREE.DoubleSide, transparent: true, opacity, roughness: 1, depthWrite: false });
+      ringMaterials.push(ringMaterial); rings.add(new THREE.Mesh(ringGeometry, ringMaterial));
     }
     root.add(rings);
   }
+  /** 优先请求地球，其余天体按需加载真实贴图。 */
+  function loadTextures(): void {
+    if (requested) return; requested = true;
+    if (earthMaterial && cloudMaterial) {
+      const earth = earthMaterial, cloud = cloudMaterial;
+      for (const [file, uniform, color] of [['earth_day.jpg', 'uDay', true], ['earth_night.jpg', 'uNight', true], ['earth_normal.png', 'uNormal', false], ['earth_specular.png', 'uSpecular', false]] as const) {
+        load(file, color, (texture) => { earth.uniforms[uniform].value = texture;
+          if (uniform === 'uNormal') earth.uniforms.uHasNormal.value = 1;
+          if (uniform === 'uSpecular') earth.uniforms.uHasSpecular.value = 1;
+        });
+      }
+      load('earth_clouds.jpg', false, (texture) => { cloud.uniforms.uClouds.value = texture; cloud.uniforms.uFallback.value = 0; });
+    } else {
+      load(body.id + '.jpg', true, (texture) => {
+        if (material.map) root.userData.ownedTextures.add(material.map);
+        material.map = texture; material.color.set('#ffffff');
+        // 真实环形山同步控制凹凸，不保留旧程序坑位。
+        if (body.id === 'moon') material.bumpMap = texture;
+        if (body.id === 'sun') { material.emissiveMap = texture; material.color.set('#59270e'); }
+        material.roughness = 1; material.metalness = 0; material.needsUpdate = true;
+      });
+      if (body.id === 'saturn') load('saturn_ring.png', true, (texture) => {
+        ringMaterials.forEach((ring) => { ring.map = texture; ring.color.set('#ffffff'); ring.opacity = 0.8; ring.needsUpdate = true; });
+      });
+    }
+  }
+  if (eager) loadTextures();
   return {
-    root, surface,
+    root, surface, loadTextures,
     /** 仅旋转表层和云，不改变环面及轨道坐标。 */
     update(delta: number, direction: THREE.Vector3): void {
       surface.rotation.y += delta * 0.07;
-      if (clouds) clouds.rotation.y += delta * 0.085;
+      if (clouds) clouds.rotation.y = surface.rotation.y;
+      if (cloudMaterial) cloudMaterial.uniforms.uTime.value += delta;
       sunDirection.copy(direction).normalize();
     },
   };

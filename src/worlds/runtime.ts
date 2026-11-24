@@ -11,6 +11,10 @@ export function releaseObjects(scene: THREE.Object3D): void {
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
   scene.traverse((object) => {
+    // 回收尚未完成及已替换的贴图，覆盖异步卸载和降级分支。
+    if (object.userData.ownedTextures instanceof Set) {
+      for (const texture of object.userData.ownedTextures) if (texture instanceof THREE.Texture) textures.add(texture);
+    }
     if (object instanceof THREE.InstancedMesh) object.dispose();
     if (object instanceof THREE.DirectionalLight || object instanceof THREE.SpotLight || object instanceof THREE.PointLight) object.shadow.dispose();
     if (!(object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Line)) return;

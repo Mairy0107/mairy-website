@@ -1,0 +1,9 @@
+﻿Solar System Scope 2K equirectangular textures
+Source: https://www.solarsystemscope.com/textures/
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Copyright (c) 2010-2017, Solar System Scope / INOVE
+Based on NASA elevation and imagery data; colours slightly retuned.
+Packaged locally for offline use. Do not imply endorsement by Solar System Scope or NASA.
+Files were downloaded unchanged (2K JPEG/PNG/TIFF); TIFF maps converted to PNG for the web.
+earth_day.jpg / earth_night.jpg also obtained via Wikimedia Commons file path of the same SSS 2K assets.

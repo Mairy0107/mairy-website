@@ -25,16 +25,47 @@ export function seededRandom(seed = 37): () => number {
   };
 }
 
-/** 四条旋臂与薄盘厚度形成银河，绝非均匀球壳。 */
+/** 连续对数旋臂密度，包含主臂、支臂及臂间薄盘。 */
+export function spiralDensity(radius: number, angle: number): number {
+  const phase = angle - Math.log(1 + radius / 320) * 2.6;
+  const main = Math.pow(0.5 + 0.5 * Math.cos(phase * 2 + 0.22 * Math.sin(radius / 900)), 5);
+  const branch = Math.pow(0.5 + 0.5 * Math.cos(phase * 3 + 0.8), 9) * 0.28;
+  return (0.16 + main * 0.68 + branch) * Math.exp(-radius / 3600);
+}
+
+/** 连续高斯散布的旋臂、臂间盘、核球与晕星。 */
 export function spiralPositions(count: number, seed = 91): Float32Array {
   const random = seededRandom(seed);
   const positions = new Float32Array(count * 3);
+  /** Box–Muller 生成具有自然长尾的臂宽与盘厚。 */
+  const gaussian = (): number => Math.sqrt(-2 * Math.log(Math.max(random(), 1e-8))) * Math.cos(random() * Math.PI * 2);
   for (let index = 0; index < count; index++) {
-    const radius = 70 + Math.pow(random(), 0.7) * 6800;
-    const angle = index % 4 * Math.PI / 2 + Math.log(1 + radius / 160) * 1.45 + (random() - 0.5) * 0.4;
-    positions[index * 3] = Math.cos(angle) * radius;
-    positions[index * 3 + 1] = (random() - 0.5) * (35 + 240 * Math.exp(-radius / 900));
-    positions[index * 3 + 2] = Math.sin(angle) * radius;
+    const population = random();
+    let radius: number, angle: number, height: number;
+    if (population < 0.20) {
+      radius = Math.abs(gaussian()) * 630;
+      angle = random() * Math.PI * 2;
+      height = gaussian() * 270;
+    } else if (population < 0.25) {
+      radius = 1200 + random() * 6100;
+      angle = random() * Math.PI * 2;
+      height = gaussian() * 620;
+    } else {
+      radius = 180 + Math.pow(random(), 0.75) * 6600;
+      angle = random() * Math.PI * 2;
+      // 按连续密度拒绝采样，臂间始终保留恒星。
+      for (let attempt = 0; attempt < 20; attempt++) {
+        angle = random() * Math.PI * 2;
+        if (random() < spiralDensity(radius, angle) / Math.exp(-radius / 3600)) break;
+      }
+      radius = Math.max(80, radius + gaussian() * (70 + radius * 0.025));
+      angle += gaussian() * (0.035 + radius / 65000);
+      height = gaussian() * (45 + 90 * Math.exp(-radius / 1800));
+    }
+    positions.set([Math.cos(angle) * radius, height, Math.sin(angle) * radius], index * 3);
   }
   return positions;
 }
+
+/** 按屏幕预算下调移动端星点数量。 */
+export function galaxyStarBudget(mobile: boolean): number { return mobile ? 22000 : 60000; }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { test } from 'node:test';
 import ts from 'typescript';
 import * as THREE from 'three';
@@ -27,7 +27,7 @@ async function sourceModule(path, edit) {
 }
 const { parseRoute, selectorHash } = await sourceModule('../app/route.ts');
 const { SceneSlot } = await sourceModule('../app/sceneSlot.ts');
-const { BODIES, spiralPositions } = await sourceModule('./catalog.ts');
+const { BODIES, spiralPositions, spiralDensity, galaxyStarBudget } = await sourceModule('./catalog.ts');
 const { releaseObjects } = await sourceModule('./runtime.ts');
 const { updateFlightPose } = await sourceModule('./flight.ts');
 
@@ -82,20 +82,48 @@ test('天体目录：太阳、八大行星顺序与轨道递增，月球单独�
   assert.equal(BODIES[9].id, 'moon');
 });
 
-test('银河：固定种子、数千星点、薄盘及旋臂分布', () => {
-  const points = spiralPositions(6000);
-  assert.deepEqual(points, spiralPositions(6000));
-  let maxThickness = 0, maxRadius = 0, armError = 0;
-  for (let i = 0; i < 6000; i++) {
-    const x = points[i * 3], y = points[i * 3 + 1], z = points[i * 3 + 2];
-    assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
-    const radius = Math.hypot(x, z);
-    maxThickness = Math.max(maxThickness, Math.abs(y)); maxRadius = Math.max(maxRadius, radius);
-    const expected = i % 4 * Math.PI / 2 + Math.log(1 + radius / 160) * 1.45;
-    armError += Math.abs(Math.atan2(Math.sin(Math.atan2(z, x) - expected), Math.cos(Math.atan2(z, x) - expected)));
+test('银河密度：连续衰减、周期闭合、主臂和臂间都有密度', () => {
+  for (const radius of [300, 1800, 4500, 6800]) {
+    const samples = Array.from({ length: 360 }, (_, i) => spiralDensity(radius, i * Math.PI / 180));
+    assert.ok(Math.min(...samples) > 0);
+    assert.ok(Math.max(...samples) / Math.min(...samples) > 3);
+    assert.ok(samples.every((v) => Number.isFinite(v) && v < 1.2));
+    assert.ok(Math.abs(spiralDensity(radius, 0) - spiralDensity(radius, 2 * Math.PI)) < 1e-12);
+    assert.ok(Math.abs(spiralDensity(radius, 1) - spiralDensity(radius, 1.00001)) < 0.0001);
   }
-  assert.ok(maxRadius > 6500 && maxThickness / maxRadius < 0.03);
-  assert.ok(armError / 6000 < 0.12);
+  assert.ok(spiralDensity(12000, 1) < 0.05);
+});
+
+test('银河星群：固定种子、臂间连续散布、薄盘及有厚度的核球与晕星', () => {
+  const count = 30000, points = spiralPositions(count);
+  assert.deepEqual(points, spiralPositions(count));
+  assert.notDeepEqual(points, spiralPositions(count, 92));
+  let core = 0, halo = 0, disk = 0, maxRadius = 0, oldWireError = 0;
+  let armDensity = 0, uniformDensity = 0, outer = 0;
+  const sectors = new Uint32Array(48);
+  for (let i = 0; i < count; i++) {
+    const [x, y, z] = points.slice(i * 3, i * 3 + 3), radius = Math.hypot(x, z), angle = Math.atan2(z, x);
+    assert.ok(Number.isFinite(x + y + z)); maxRadius = Math.max(maxRadius, radius);
+    if (radius < 1200 && Math.abs(y) > 120) core++;
+    if (radius > 1800 && Math.abs(y) > 400) halo++;
+    if (Math.abs(y) < 300) disk++;
+    if (radius > 2000 && radius < 6000) {
+      // 相对于螺线相位计数，臂间不能出现铁丝方案的空扇区。
+      const phase = angle - Math.log(1 + radius / 320) * 2.6;
+      sectors[Math.floor(((phase % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI) * 48)]++;
+      armDensity += spiralDensity(radius, angle);
+      uniformDensity += spiralDensity(radius, i * 2.399963); outer++;
+    }
+    const oldPhase = i % 4 * Math.PI / 2 + Math.log(1 + radius / 160) * 1.45;
+    oldWireError += Math.abs(Math.atan2(Math.sin(angle - oldPhase), Math.cos(angle - oldPhase)));
+  }
+  assert.ok(maxRadius > 6800 && maxRadius < 9000);
+  assert.ok(core / count > 0.06 && halo / count > 0.01);
+  assert.ok(disk / count > 0.85);
+  assert.ok(Math.min(...sectors) > 60 && Math.max(...sectors) / Math.min(...sectors) > 1.8);
+  assert.ok(armDensity / outer > uniformDensity / outer * 1.3, '实际恒星应偏向连续旋臂密度峰');
+  assert.ok(oldWireError / count > 1, '不得重回按星点编号分四条硬线');
+  assert.equal(galaxyStarBudget(true), 22000); assert.equal(galaxyStarBudget(false), 60000);
 });
 
 test('资源释放：去重的几何、材质、Points、Line、uniform 纹理及实例资源', () => {
@@ -850,4 +878,163 @@ test('solar debug default: 无开关及其他值均不挂载诊断节点', async
   for (const search of ['', '?debug=other']) {
     await solarSceneFixture(({ fields }) => assert.equal(fields.get('.galaxy-shell').children.length, 0), search);
   }
+});
+
+/** 使用真实材质与纹理，只替代图片 I/O 和 canvas 像素接收面。 */
+async function bodyAssetFixture(context, run) {
+  const previous = { document: globalThis.document, ImageData: globalThis.ImageData };
+  globalThis.ImageData = class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
+  const pixels = { putImageData() {}, fillRect() {}, beginPath() {}, arc() {}, fill() {},
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+  };
+  globalThis.document = { createElement: () => ({ getContext: () => pixels }) };
+  const requests = [], models = [], abort = new AbortController();
+  context.mock.method(THREE.TextureLoader.prototype, 'load', (url, success, progress, failure) => {
+    const texture = new THREE.Texture(); requests.push({ url, texture, success, failure }); return texture;
+  });
+  const { createPlanet } = await sourceModule('./planet.ts');
+  /** 统一追踪夹具中的生产天体，清理时按真实场景所有权回收。 */
+  function planet(id, eager = true) {
+    const model = createPlanet(BODIES.find((body) => body.id === id), abort.signal, eager); models.push(model); return model;
+  }
+  try { await run({ planet, requests, abort }); }
+  finally { abort.abort(); models.forEach((model) => releaseObjects(model.root)); Object.assign(globalThis, previous); }
+}
+
+test('本地贴图：完整许可、2K web 文件白名单和 8 MB 预算，无生产 TIFF', async () => {
+  const folder = new URL('../../public/textures/bodies/', import.meta.url);
+  const expected = ['earth_day.jpg', 'earth_night.jpg', 'earth_clouds.jpg', 'earth_normal.png', 'earth_specular.png',
+    'mercury.jpg', 'venus.jpg', 'mars.jpg', 'jupiter.jpg', 'saturn.jpg', 'saturn_ring.png', 'uranus.jpg', 'neptune.jpg', 'moon.jpg', 'sun.jpg', 'SOURCES.txt'];
+  assert.deepEqual((await readdir(folder)).sort(), expected.sort());
+  const sizes = await Promise.all(expected.map((name) => stat(new URL(name, folder))));
+  assert.ok(sizes.every((file) => file.size > 0));
+  assert.ok(sizes.reduce((sum, file) => sum + file.size, 0) < 8 * 1024 * 1024);
+  const source = await readFile(new URL('SOURCES.txt', folder), 'utf8');
+  assert.ok(source.includes('Solar System Scope / INOVE')); assert.ok(source.includes('creativecommons.org/licenses/by/4.0/'));
+  const { bodyTextureUrl } = await sourceModule('./bodyTextures.ts');
+  assert.equal(bodyTextureUrl('earth_day.jpg'), '/textures/bodies/earth_day.jpg');
+  const subpath = await sourceModule('./bodyTextures.ts', (s) => s.replace('import.meta.env?.BASE_URL', "({ BASE_URL: '/preview/' }).BASE_URL"));
+  assert.equal(subpath.bodyTextureUrl('earth_day.jpg'), '/preview/textures/bodies/earth_day.jpg');
+});
+
+test('地球贴图失败：五张图独立失败仍保留 earthTerrain 昼夜云层及可拾取表面', async (context) => {
+  await bodyAssetFixture(context, ({ planet, requests }) => {
+    const earth = planet('earth'), uniforms = earth.surface.material.uniforms;
+    const day = uniforms.uDay.value, night = uniforms.uNight.value;
+    const clouds = earth.root.children.find((child) => child.material?.uniforms?.uClouds);
+    const cloudMap = clouds.material.uniforms.uClouds.value;
+    assert.ok(earth.surface.material instanceof THREE.ShaderMaterial);
+    assert.ok(day.isCanvasTexture && night.isCanvasTexture && cloudMap.isCanvasTexture);
+    assert.equal(requests.length, 5);
+    requests.forEach((request) => request.failure(new Error('offline')));
+    assert.equal(uniforms.uDay.value, day); assert.equal(uniforms.uNight.value, night);
+    assert.equal(clouds.material.uniforms.uClouds.value, cloudMap);
+    assert.equal(uniforms.uHasNormal.value, 0); assert.equal(uniforms.uHasSpecular.value, 0);
+    assert.equal(earth.surface.userData.bodyId, 'earth');
+    assert.ok(earth.surface.geometry.parameters.widthSegments >= 64);
+    const atmosphere = earth.root.children.find((child) => child.material?.side === THREE.BackSide);
+    assert.ok(atmosphere.geometry.parameters.radius > BODIES[3].radius * 1.03);
+    assert.equal(atmosphere.material.depthWrite, false);
+    earth.update(4, new THREE.Vector3(-1, 0, 0));
+    assert.equal(clouds.material.uniforms.uTime.value, 4);
+    assert.equal(clouds.rotation.y, earth.surface.rotation.y);
+    assert.equal(uniforms.uSunDirection.value.x, -1);
+  });
+});
+
+test('贴图成功与失败混合：色彩空间、海洋与法线开关、材质替换和移动端同路', async (context) => {
+  await bodyAssetFixture(context, ({ planet, requests }) => {
+    const earth = planet('earth'), uniforms = earth.surface.material.uniforms;
+    const day = requests.find((r) => r.url.endsWith('earth_day.jpg'));
+    const normal = requests.find((r) => r.url.endsWith('earth_normal.png'));
+    const specular = requests.find((r) => r.url.endsWith('earth_specular.png'));
+    const clouds = requests.find((r) => r.url.endsWith('earth_clouds.jpg'));
+    for (const request of requests) {
+      assert.equal(request.texture.anisotropy, 8);
+      assert.equal(request.texture.colorSpace, /_(day|night).jpg$/.test(request.url) ? THREE.SRGBColorSpace : THREE.NoColorSpace);
+    }
+    day.success(day.texture); normal.success(normal.texture); clouds.success(clouds.texture); specular.failure(new Error('404'));
+    assert.equal(uniforms.uDay.value, day.texture); assert.equal(uniforms.uNormal.value, normal.texture);
+    assert.equal(uniforms.uHasNormal.value, 1); assert.equal(uniforms.uHasSpecular.value, 0);
+    specular.success(specular.texture);
+    assert.equal(uniforms.uSpecular.value, specular.texture); assert.equal(uniforms.uHasSpecular.value, 1);
+    assert.equal(earth.root.children.find((c) => c.material?.uniforms?.uClouds).material.uniforms.uFallback.value, 0);
+    const moon = planet('moon'), moonRequest = requests.at(-1); moonRequest.success(moonRequest.texture);
+    assert.equal(moon.surface.material.bumpMap, moonRequest.texture); assert.equal(moon.surface.material.roughness, 1);
+    const sun = planet('sun'), sunRequest = requests.at(-1); sunRequest.success(sunRequest.texture);
+    assert.equal(sun.surface.material.emissiveMap, sunRequest.texture);
+    assert.equal(sun.root.children.filter((c) => c.material?.blending === THREE.AdditiveBlending).length, 3);
+  });
+});
+
+test('非地球按需：重复触发只请求一次，岩石、气态行星与土星环均保留 canvas 降级', async (context) => {
+  await bodyAssetFixture(context, ({ planet, requests }) => {
+    const mars = planet('mars', false), fallback = mars.surface.material.map;
+    assert.equal(requests.length, 0); assert.ok(fallback.isCanvasTexture);
+    mars.loadTextures(); mars.loadTextures(); assert.equal(requests.length, 1);
+    requests[0].failure(new Error('offline')); assert.equal(mars.surface.material.map, fallback);
+    const jupiter = planet('jupiter'), gasFallback = jupiter.surface.material.map;
+    requests.at(-1).failure(new Error('offline')); assert.ok(gasFallback.isCanvasTexture);
+    const saturn = planet('saturn'), ringRequest = requests.at(-1);
+    assert.ok(ringRequest.url.endsWith('saturn_ring.png'));
+    ringRequest.success(ringRequest.texture);
+    const rings = saturn.root.children.find((c) => c.isGroup).children;
+    assert.equal(rings.length, 3);
+    assert.ok(rings.every((ring) => ring.material.map === ringRequest.texture && ring.material.transparent && !ring.material.depthWrite));
+    assert.ok(rings[1].geometry.parameters.innerRadius > rings[0].geometry.parameters.outerRadius);
+    // 环图 alpha 随 map 被标准着色器采样，UV 按半径连续铺开。
+    const uv = rings[0].geometry.getAttribute('uv'); assert.ok(uv.getX(0) < uv.getX(161));
+  });
+});
+
+test('异步资源：完成、失败、未完成及被替换贴图均只释放一次，卸载后迟到不能改材质', async (context) => {
+  await bodyAssetFixture(context, ({ planet, requests, abort }) => {
+    const earth = planet('earth'), uniforms = earth.surface.material.uniforms;
+    requests[0].success(requests[0].texture); requests[1].failure(new Error('offline'));
+    const resources = new Set(earth.root.userData.ownedTextures);
+    earth.root.traverse((object) => { if (object.geometry) resources.add(object.geometry); if (object.material) resources.add(object.material); });
+    const disposed = new Map(); resources.forEach((resource) => resource.addEventListener('dispose', () => disposed.set(resource, (disposed.get(resource) ?? 0) + 1)));
+    const day = uniforms.uDay.value; abort.abort(); releaseObjects(earth.root);
+    assert.equal(disposed.size, resources.size); assert.ok([...disposed.values()].every((count) => count === 1));
+    requests.forEach((request) => request.success(request.texture));
+    assert.equal(uniforms.uDay.value, day); assert.equal(uniforms.uHasNormal.value, 0);
+    const before = requests.length; earth.loadTextures(); assert.equal(requests.length, before);
+    // 夹具二次清理前移除资源，保持与 SceneSlot 的一次所有权释放一致。
+    earth.root.clear(); earth.root.userData.ownedTextures.clear();
+  });
+});
+
+test('多层银河：连续尺度淡入、软点预算及全部几何材质可释放', async () => {
+  const { createGalaxyField } = await sourceModule('./galaxyField.ts');
+  for (const mobile of [false, true]) {
+    const field = createGalaxyField(mobile), camera = new THREE.PerspectiveCamera();
+    const stars = field.root.getObjectByName('galaxy-stars');
+    const disk = field.root.getObjectByName('galaxy-density-dust-hii'), bulge = field.root.getObjectByName('galaxy-bulge');
+    const sky = field.root.getObjectByName('deep-sky');
+    assert.equal(stars.geometry.getAttribute('position').count, galaxyStarBudget(mobile));
+    assert.ok(disk && bulge && sky); assert.equal(disk.material.depthWrite, false);
+    let previous = -1;
+    for (const distance of [30, 200, 500, 2000, 6500, 17500]) {
+      camera.position.set(0, distance, 0); field.update(camera, 900);
+      const fade = disk.material.uniforms.uFade.value; assert.ok(fade >= previous); previous = fade;
+      assert.equal(bulge.material.uniforms.uFade.value, fade);
+      assert.deepEqual(sky.position, camera.position);
+      assert.ok(stars.material.uniforms.uFade.value > 0);
+    }
+    const resources = new Set(); field.root.traverse((o) => { if (o.geometry) resources.add(o.geometry); if (o.material) resources.add(o.material); });
+    let disposed = 0; resources.forEach((resource) => resource.addEventListener('dispose', () => disposed++));
+    releaseObjects(field.root); assert.equal(disposed, resources.size);
+  }
+});
+
+test('新 shader 契约：所有层接入 Three 对数深度，GLSL include 均存在，HUD 保留降低透明度回退', async () => {
+  const shaders = await sourceModule('./earthShaders.ts');
+  for (const [name, shader] of Object.entries(shaders)) {
+    assert.match(shader, name === 'bodyVertex' ? /#include <logdepthbuf_vertex>/ : /#include <logdepthbuf_fragment>/);
+    for (const [, chunk] of shader.matchAll(/#include <(\w+)>/g)) assert.ok(THREE.ShaderChunk[chunk], chunk);
+  }
+  const css = await readFile(new URL('./worlds.css', import.meta.url), 'utf8');
+  assert.match(css, /prefers-reduced-transparency: reduce/); assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /backdrop-filter: none/); assert.match(css, /:focus-visible/);
 });
