@@ -25,11 +25,11 @@ async function sourceModule(path, edit) {
   const url = new URL(path, import.meta.url);
   return import(await sourceModuleUrl(url, edit ? edit(await readFile(url, 'utf8')) : undefined));
 }
-const { parseRoute, selectorHash } = await sourceModule('../app/route.ts');
-const { SceneSlot } = await sourceModule('../app/sceneSlot.ts');
-const { BODIES, spiralPositions, spiralDensity, galaxyStarBudget } = await sourceModule('./catalog.ts');
-const { releaseObjects } = await sourceModule('./runtime.ts');
-const { updateFlightPose } = await sourceModule('./flight.ts');
+const { parseRoute, selectorHash } = await sourceModule('../src/app/route.ts');
+const { SceneSlot } = await sourceModule('../src/app/sceneSlot.ts');
+const { BODIES, spiralPositions, spiralDensity, galaxyStarBudget } = await sourceModule('../src/worlds/catalog.ts');
+const { releaseObjects } = await sourceModule('../src/worlds/runtime.ts');
+const { updateFlightPose } = await sourceModule('../src/worlds/flight.ts');
 
 test('hash 路由：默认、刷新、选中入口、未知路径及参数白名单', () => {
   assert.equal(parseRoute('').normalized, '#/select?world=galaxy');
@@ -143,7 +143,7 @@ test('资源释放：去重的几何、材质、Points、Line、uniform 纹理�
 });
 
 test('聊天契约：原门与新实体入口均保留同源 /chat/ 导航', async () => {
-  const [store, selector] = await Promise.all(['../scene/createScene.ts', './selector.ts'].map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
+  const [store, selector] = await Promise.all(['../src/scene/createScene.ts', '../src/worlds/selector.ts'].map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
   assert.match(store, /window\.location\.assign\('\/chat\/'\)/);
   assert.match(selector, /window\.location\.assign\('\/chat\/'\)/);
 });
@@ -166,7 +166,7 @@ test('跨尺度飞行：首尾连续、半程为几何平均距离、反向机�
 
 // 首帧约定测试：挂载完成不能替代真实渲染完成。
 test('首帧：有效完整 render 前保持等待，失败和中断可结束等待', async () => {
-  const { createFirstFrame } = await sourceModule('../app/firstFrame.ts');
+  const { createFirstFrame } = await sourceModule('../src/app/firstFrame.ts');
   const frame = createFirstFrame();
   let ready = false;
   const waiting = frame.ready.then(() => { ready = true; });
@@ -183,7 +183,7 @@ test('首帧：有效完整 render 前保持等待，失败和中断可结束等
 
 /** 仅替代 DOM 表面：事件用原生 EventTarget，射线、球面与相机控制均用真实 Three.js。 */
 async function pickingFixture(run) {
-  const { bindBodyPicking, showBodyInfo } = await sourceModule('./picking.ts');
+  const { bindBodyPicking, showBodyInfo } = await sourceModule('../src/worlds/picking.ts');
   const previousWindow = globalThis.window;
   globalThis.window = new EventTarget();
   const documentTarget = new EventTarget();
@@ -294,7 +294,7 @@ test('天体拾取：卸载后画布及底部按钮均无遗留选择监听', as
 });
 
 test('地球程序纹理：确定性、海陆分布、地貌色阶、云层厚薄及夜灯掩码', async () => {
-  const { sampleEarth, generateEarthMaps } = await sourceModule('./earthTerrain.ts');
+  const { sampleEarth, generateEarthMaps } = await sourceModule('../src/worlds/earthTerrain.ts');
   assert.equal(sampleEarth(-140, 0).land, 0);
   assert.equal(sampleEarth(20, 0).land, 1);
   assert.equal(sampleEarth(-60, -5).land, 1);
@@ -323,7 +323,7 @@ test('地球程序纹理：确定性、海陆分布、地貌色阶、云层厚�
 });
 
 test('首帧等待：路由取消立即结束；后台暂停不累计超时，前台超时允许重试', async (context) => {
-  const { createFirstFrame, waitForFirstFrame } = await sourceModule('../app/firstFrame.ts');
+  const { createFirstFrame, waitForFirstFrame } = await sourceModule('../src/app/firstFrame.ts');
   const previousDocument = globalThis.document;
   globalThis.document = Object.assign(new EventTarget(), { hidden: false });
   let now = 0;
@@ -373,7 +373,7 @@ class CanvasEventSurface extends EventTarget {
 
 /** 复现桌面布局并通过真实控制器派发指针事件。 */
 async function desktopPickingFixture(run, pickingModule) {
-  const { bindBodyPicking, showBodyInfo } = pickingModule ?? await sourceModule('./picking.ts');
+  const { bindBodyPicking, showBodyInfo } = pickingModule ?? await sourceModule('../src/worlds/picking.ts');
   const previousWindow = globalThis.window;
   globalThis.window = Object.assign(new EventTarget(), { innerWidth: 1920, innerHeight: 1072, devicePixelRatio: 2 });
   const documentTarget = new EventTarget();
@@ -460,7 +460,7 @@ test('桌面天体事件：把生产映射变异为 window 或 backing store，�
     (s) => s.replace('(clientX - rect.left) / rect.width', 'clientX / window.innerWidth').replace('(clientY - rect.top) / rect.height', 'clientY / window.innerHeight'),
     (s) => s.replace('(clientX - rect.left) / rect.width', '(clientX - rect.left) / canvas.width').replace('(clientY - rect.top) / rect.height', '(clientY - rect.top) / canvas.height'),
   ]) {
-    const mutant = await sourceModule('./picking.ts', edit);
+    const mutant = await sourceModule('../src/worlds/picking.ts', edit);
     await assert.rejects(desktopPickingFixture(({ pointer, assertSelected }) => {
       pointer('pointerdown', 1248, 300); pointer('pointerup', 1248, 300); assertSelected('mars');
     }, mutant), { name: 'AssertionError' });
@@ -494,14 +494,14 @@ async function inertiaClick(pickingModule) {
 
 test('天体拾取：按下时的可见火星不受 controls 惯性与抬起时机影响；旧抬起拾取会失败', async () => {
   await inertiaClick();
-  const oldTiming = await sourceModule('./picking.ts', (s) => s.replace('pressedBody = pick(x, y);', 'pressedBody = undefined;').replace('const id = pressedBody;', 'const id = pick(event.clientX, event.clientY);'));
+  const oldTiming = await sourceModule('../src/worlds/picking.ts', (s) => s.replace('pressedBody = pick(x, y);', 'pressedBody = undefined;').replace('const id = pressedBody;', 'const id = pick(event.clientX, event.clientY);'));
   await assert.rejects(inertiaClick(oldTiming), { name: 'AssertionError' });
 });
 
 test('便利店入场：真实 reveal 在 2 FPS 下按前台五秒结束；旧限幅累加在 30 秒仍不就绪', async () => {
-  const { createReveal } = await sourceModule('../scene/reveal.ts');
-  const { createStoreClock } = await sourceModule('../scene/startup.ts');
-  const { createFirstFrame } = await sourceModule('../app/firstFrame.ts');
+  const { createReveal } = await sourceModule('../src/scene/reveal.ts');
+  const { createStoreClock } = await sourceModule('../src/scene/startup.ts');
+  const { createFirstFrame } = await sourceModule('../src/app/firstFrame.ts');
   /** 保留真实入场材质替换和恢复，只省略 GPU 绘制。 */
   function entrance() {
     const scene = new THREE.Scene();
@@ -527,7 +527,7 @@ test('便利店入场：真实 reveal 在 2 FPS 下按前台五秒结束；旧�
 });
 
 test('便利店像素预算：1920×1072 的 DPR 1/1.75/2 均不超过 144 万，窄屏仍保留 DPR 细节', async () => {
-  const { storePixelRatio } = await sourceModule('../scene/startup.ts');
+  const { storePixelRatio } = await sourceModule('../src/scene/startup.ts');
   for (const dpr of [1, 1.75, 2]) {
     const ratio = storePixelRatio(1920, 1072, dpr, 8192);
     assert.ok(1920 * 1072 * ratio * ratio <= 1600 * 900 + 1e-6);
@@ -538,7 +538,7 @@ test('便利店像素预算：1920×1072 的 DPR 1/1.75/2 均不超过 144 万�
 });
 
 test('首帧就绪后丢失上下文仍通知失败；旧实例卸载后新实例独立就绪', async () => {
-  const { createFirstFrame } = await sourceModule('../app/firstFrame.ts');
+  const { createFirstFrame } = await sourceModule('../src/app/firstFrame.ts');
   const old = createFirstFrame(); old.rendered(true); await old.ready;
   const failure = assert.rejects(old.failure, /上下文丢失/);
   old.fail(new Error('上下文丢失')); await failure; old.dispose();
@@ -546,7 +546,7 @@ test('首帧就绪后丢失上下文仍通知失败；旧实例卸载后新实�
 });
 
 test('首帧超时：隐藏期间完全不运行定时器，恢复也不能补算；超时详情保留真实阶段', async (context) => {
-  const { createFirstFrame, waitForFirstFrame } = await sourceModule('../app/firstFrame.ts');
+  const { createFirstFrame, waitForFirstFrame } = await sourceModule('../src/app/firstFrame.ts');
   const previousDocument = globalThis.document;
   globalThis.document = Object.assign(new EventTarget(), { hidden: false });
   let now = 0;
@@ -638,7 +638,7 @@ async function storeSceneFixture(run) {
   };
   globalThis.__storeTestAdapter = adapter;
   const injected = new Set(['EffectComposer', 'createBase', 'createStore', 'createProps', 'createControls', 'createLighting', 'createWetRoad', 'createWeather', 'createStoreDoor', 'createObjectInteraction', 'createInteractionPanel', 'wrapStorePanel']);
-  const module = await sourceModule('../scene/createScene.ts', (source) => {
+  const module = await sourceModule('../src/scene/createScene.ts', (source) => {
     let edited = source.replace('new THREE.WebGLRenderer(', 'new globalThis.__storeTestAdapter.Renderer(');
     edited = edited.replace(/import \{ (\w+) \} from '[^']+';/g, (line, name) => {
       if (!injected.has(name)) return line;
@@ -737,8 +737,8 @@ async function solarSceneFixture(run, search = '', editPicking) {
     dispose() { abort.abort(); releaseObjects(scene); },
   };
   globalThis.__galaxyTestRuntime = () => runtime;
-  const pickingUrl = editPicking ? await sourceModuleUrl(new URL('./picking.ts', import.meta.url), editPicking(await readFile(new URL('./picking.ts', import.meta.url), 'utf8'))) : undefined;
-  const { mount } = await sourceModule('./galaxy.ts', (s) => {
+  const pickingUrl = editPicking ? await sourceModuleUrl(new URL('../src/worlds/picking.ts', import.meta.url), editPicking(await readFile(new URL('../src/worlds/picking.ts', import.meta.url), 'utf8'))) : undefined;
+  const { mount } = await sourceModule('../src/worlds/galaxy.ts', (s) => {
     const injected = s.replace("import { createRuntime } from './runtime';", 'const createRuntime = (...args) => globalThis.__galaxyTestRuntime(...args);');
     return pickingUrl ? injected.replace("from './picking';", 'from ' + JSON.stringify(pickingUrl) + ';') : injected;
   });
@@ -893,7 +893,7 @@ async function bodyAssetFixture(context, run) {
   context.mock.method(THREE.TextureLoader.prototype, 'load', (url, success, progress, failure) => {
     const texture = new THREE.Texture(); requests.push({ url, texture, success, failure }); return texture;
   });
-  const { createPlanet } = await sourceModule('./planet.ts');
+  const { createPlanet } = await sourceModule('../src/worlds/planet.ts');
   /** 统一追踪夹具中的生产天体，清理时按真实场景所有权回收。 */
   function planet(id, eager = true) {
     const model = createPlanet(BODIES.find((body) => body.id === id), abort.signal, eager); models.push(model); return model;
@@ -903,7 +903,7 @@ async function bodyAssetFixture(context, run) {
 }
 
 test('本地贴图：完整许可、2K web 文件白名单和 8 MB 预算，无生产 TIFF', async () => {
-  const folder = new URL('../../public/textures/bodies/', import.meta.url);
+  const folder = new URL('../public/textures/bodies/', import.meta.url);
   const expected = ['earth_day.jpg', 'earth_night.jpg', 'earth_clouds.jpg', 'earth_normal.png', 'earth_specular.png',
     'mercury.jpg', 'venus.jpg', 'mars.jpg', 'jupiter.jpg', 'saturn.jpg', 'saturn_ring.png', 'uranus.jpg', 'neptune.jpg', 'moon.jpg', 'sun.jpg', 'SOURCES.txt'];
   assert.deepEqual((await readdir(folder)).sort(), expected.sort());
@@ -912,9 +912,9 @@ test('本地贴图：完整许可、2K web 文件白名单和 8 MB 预算，无�
   assert.ok(sizes.reduce((sum, file) => sum + file.size, 0) < 8 * 1024 * 1024);
   const source = await readFile(new URL('SOURCES.txt', folder), 'utf8');
   assert.ok(source.includes('Solar System Scope / INOVE')); assert.ok(source.includes('creativecommons.org/licenses/by/4.0/'));
-  const { bodyTextureUrl } = await sourceModule('./bodyTextures.ts');
+  const { bodyTextureUrl } = await sourceModule('../src/worlds/bodyTextures.ts');
   assert.equal(bodyTextureUrl('earth_day.jpg'), '/textures/bodies/earth_day.jpg');
-  const subpath = await sourceModule('./bodyTextures.ts', (s) => s.replace('import.meta.env?.BASE_URL', "({ BASE_URL: '/preview/' }).BASE_URL"));
+  const subpath = await sourceModule('../src/worlds/bodyTextures.ts', (s) => s.replace('import.meta.env?.BASE_URL', "({ BASE_URL: '/preview/' }).BASE_URL"));
   assert.equal(subpath.bodyTextureUrl('earth_day.jpg'), '/preview/textures/bodies/earth_day.jpg');
 });
 
@@ -1006,7 +1006,7 @@ test('异步资源：完成、失败、未完成及被替换贴图均只释放�
 });
 
 test('多层银河：连续尺度淡入、软点预算及全部几何材质可释放', async () => {
-  const { createGalaxyField } = await sourceModule('./galaxyField.ts');
+  const { createGalaxyField } = await sourceModule('../src/worlds/galaxyField.ts');
   for (const mobile of [false, true]) {
     const field = createGalaxyField(mobile), camera = new THREE.PerspectiveCamera();
     const stars = field.root.getObjectByName('galaxy-stars');
@@ -1029,12 +1029,12 @@ test('多层银河：连续尺度淡入、软点预算及全部几何材质可�
 });
 
 test('新 shader 契约：所有层接入 Three 对数深度，GLSL include 均存在，HUD 保留降低透明度回退', async () => {
-  const shaders = await sourceModule('./earthShaders.ts');
+  const shaders = await sourceModule('../src/worlds/earthShaders.ts');
   for (const [name, shader] of Object.entries(shaders)) {
     assert.match(shader, name === 'bodyVertex' ? /#include <logdepthbuf_vertex>/ : /#include <logdepthbuf_fragment>/);
     for (const [, chunk] of shader.matchAll(/#include <(\w+)>/g)) assert.ok(THREE.ShaderChunk[chunk], chunk);
   }
-  const css = await readFile(new URL('./worlds.css', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../src/worlds/worlds.css', import.meta.url), 'utf8');
   assert.match(css, /prefers-reduced-transparency: reduce/); assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /backdrop-filter: none/); assert.match(css, /:focus-visible/);
 });

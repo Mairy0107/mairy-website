@@ -81,6 +81,7 @@ API 尚未提供身份验证。本机默认只监听 `127.0.0.1`；容器通过 
 ```powershell
 npm run build
 npm run preview
+npm test
 ```
 
 `build` 先执行前端 TypeScript 严格类型检查，再生成 `dist/`。`preview` 通常在 `http://localhost:4173` 提供构建产物，也会代理 `/api`，需同时运行 Spring Boot。部署时发布静态 `dist/`、用上面的 `java -jar` 启动 API，并把同源 `/api` 原样转发到 API 端口。仅发布静态页面时使用本地默认设置。
@@ -147,9 +148,13 @@ curl.exe http://127.0.0.1:3001/api/settings
 │   ├── scene/                 # 场景、交互面板、设置加载
 │   ├── objects/               # 底座、店铺、道具与目录
 │   └── materials/             # 卡通材质与积水倒影
+├── tests/
+│   └── worlds-regression.mjs  # 前端回归测试，npm test 运行
 └── docs/
     ├── ARCHITECTURE.md
-    └── SCENE_SPEC.md
+    ├── DEPLOYMENT.md
+    ├── SCENE_SPEC.md
+    └── history/               # 早期任务说明，仅供参考
 ```
 
 ## 性能与扩展建议
