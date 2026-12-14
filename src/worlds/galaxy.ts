@@ -8,15 +8,18 @@ import { createGalaxyField } from './galaxyField';
 import { createPlanet } from './planet';
 import { updateFlightPose } from './flight';
 import { bindBodyPicking, showBodyInfo } from './picking';
+import { bindSound } from './sound';
 import { createPickDebug } from './pickDebug';
 
-type Flight = { from: THREE.Vector3; targetFrom: THREE.Vector3; offset: THREE.Vector3; distance: number; elapsed: number; duration: number; bodyId?: string; target: THREE.Vector3 };
+type Flight = { approach?: 'night' | 'store'; from: THREE.Vector3; targetFrom: THREE.Vector3; offset: THREE.Vector3; distance: number; elapsed: number; duration: number; bodyId?: string; target: THREE.Vector3 };
 
 /** 构建连续尺度的太阳系与旋臂银河，统一处理飞行、追踪、控制及卸载。 */
 export function mount(root: HTMLElement): MountedScene {
   root.innerHTML = `
     <section class="galaxy-shell" aria-label="宇宙漫游">
-      <header class="galaxy-header"><a class="world-back" href="${selectorHash('galaxy')}">← 返回世界选择</a><h1>宇宙漫游</h1><span>可视化，非真实比例</span></header>
+      <header class="galaxy-header"><a class="world-back" href="${selectorHash('galaxy')}">← 返回世界选择</a><h1>宇宙漫游</h1><span>可视化，非真实比例</span><button type="button" class="world-back sound-toggle">声音关</button>
+        <button type="button" class="world-back earth-landing">飞向夜面</button>
+      </header>
       <div class="galaxy-viewport"></div>
       <nav class="scale-nav" aria-label="观察尺度"><button type="button" data-scale="earth" data-initial-focus>地球近景</button><button type="button" data-scale="solar">太阳系</button><button type="button" data-scale="galaxy">银河</button></nav>
       <aside class="body-info"><details><summary><span class="info-summary">地球 · Earth</span><span aria-hidden="true">＋</span></summary><div class="info-content"><p class="body-type"></p><dl><dt>直径</dt><dd class="body-diameter"></dd><dt>公转周期</dt><dd class="body-period"></dd></dl><p class="body-description"></p><p class="texture-credit">行星贴图 © <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">Solar System Scope</a> / INOVE · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p></div></details></aside>
@@ -29,7 +32,7 @@ export function mount(root: HTMLElement): MountedScene {
         <button type="button" class="toggle-help" aria-expanded="false" aria-controls="galaxy-help">操作说明</button>
       </div>
       <nav class="body-nav" aria-label="选择天体">${BODIES.map((body) => `<button type="button" data-body="${body.id}">${body.name}</button>`).join('')}</nav>
-      <p class="galaxy-help" id="galaxy-help" hidden>拖拽旋转 · 双指缩放/平移 · 点击天体飞近<br>空格 暂停 · H 帮助 · F 飞近 · I 资料 · +/− 缩放 · Esc 返回<br>拖拽、缩放或取消追踪立即接管镜头</p>
+      <p class="galaxy-help" id="galaxy-help" hidden>拖拽旋转 · 双指缩放/平移 · 点击天体飞近<br>空格 暂停 · H 帮助 · F 飞近 · I 资料 · +/− 缩放 · Esc 返回<br>靠近地球夜面后，可降落到街角便利店<br>拖拽、缩放或取消追踪立即接管镜头</p>
     </section>`;
   const viewport = root.querySelector<HTMLElement>('.galaxy-viewport')!;
   const runtime = createRuntime(viewport, true);
@@ -37,6 +40,8 @@ export function mount(root: HTMLElement): MountedScene {
   try {
     const { scene, camera, renderer, signal, reduced } = runtime;
     const events = { signal };
+    bindSound(root.querySelector<HTMLButtonElement>('.sound-toggle')!, 'galaxy', signal);
+    const landing = root.querySelector<HTMLButtonElement>('.earth-landing')!;
     scene.background = new THREE.Color('#000000');
     scene.add(new THREE.AmbientLight('#91a6c3', 0.12));
     const sunLight = new THREE.PointLight('#fff0da', 3, 0, 0);
@@ -46,6 +51,7 @@ export function mount(root: HTMLElement): MountedScene {
       return { definition, ...model };
     });
     const byId = new Map(planets.map((planet) => [planet.definition.id, planet]));
+    const earth = byId.get('earth')!;
     const orbits = new THREE.Group(); scene.add(orbits);
     for (const body of BODIES.filter((body) => body.orbit > 0 && body.id !== 'moon')) {
       const points = Array.from({ length: 193 }, (_, index) => new THREE.Vector3(Math.cos(index / 192 * Math.PI * 2) * body.orbit, 0, Math.sin(index / 192 * Math.PI * 2) * body.orbit));
@@ -81,6 +87,7 @@ export function mount(root: HTMLElement): MountedScene {
     const scaleButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-scale]')];
     let selected = 'earth';
     let tracking: string | undefined;
+    let followNight = false;
     let flight: Flight | undefined;
     let simulation = 0;
     let paused = reduced.matches;
@@ -117,7 +124,7 @@ export function mount(root: HTMLElement): MountedScene {
     function takeOver(): void {
       takeovers++;
       if (flight || tracking) status.textContent = '自由观察 · 已由你接管镜头';
-      flight = undefined; tracking = undefined;
+      flight = undefined; tracking = undefined; followNight = false;
       orbitControls.minDistance = 0.2;
       orbitControls.enableDamping = !reduced.matches;
       cancel.disabled = true;
@@ -132,6 +139,7 @@ export function mount(root: HTMLElement): MountedScene {
       if (offset.lengthSq() < 0.01) offset.set(1, 0.5, 1);
       flight = { from: camera.position.clone(), targetFrom: orbitControls.target.clone(), offset: offset.clone().normalize(), distance, elapsed: 0, duration: reduced.matches ? 0 : 1.35, bodyId, target: target.clone() };
       tracking = bodyId;
+      followNight = false;
       orbitControls.minDistance = bodyId ? byId.get(bodyId)!.definition.radius * (bodyId === 'saturn' ? 2.8 : 1.3) : 0.2;
       cancel.disabled = false;
     }
@@ -146,6 +154,33 @@ export function mount(root: HTMLElement): MountedScene {
       status.textContent = '正在飞近' + planet.definition.name + ' · 拖拽或缩放可接管';
       scaleButtons.forEach((button) => button.setAttribute('aria-pressed', 'false'));
     }
+
+    /** 用地心到相机方向和背日方向判断近景，平移看向别处时也不误判。 */
+    function nearNight(): boolean {
+      const center = earth.root.position;
+      offset.subVectors(camera.position, center);
+      return offset.length() <= earth.definition.radius * 3
+        && offset.dot(center) > offset.length() * center.length() * 0.35
+        && camera.getWorldDirection(direction).dot(offset.normalize()) < -0.86;
+    }
+
+    /** 以太阳为原点取背日方向，略偏北避开月球轨道。 */
+    function nightDirection(target: THREE.Vector3): THREE.Vector3 {
+      return target.copy(earth.root.position).normalize().setY(0.28).normalize();
+    }
+
+    /** 先飞向背日半球，再由访客明确选择降落；沿用接管和取消追踪机制。 */
+    function approachEarth(): void {
+      const descend = nearNight();
+      showBody('earth');
+      fly(earth.root.position, earth.definition.radius * (descend ? 1.32 : 2.35), 'earth');
+      flight!.approach = descend ? 'store' : 'night';
+      if (descend) flight!.duration = reduced.matches ? 0 : 0.85;
+      landing.disabled = true;
+      status.textContent = descend ? '正降落到街角便利店 · 拖拽可取消' : '飞向地球夜面 · 拖拽可取消';
+      scaleButtons.forEach((button) => button.setAttribute('aria-pressed', 'false'));
+    }
+    landing.addEventListener('click', approachEarth, events);
 
     /** 三个尺度共享一套模型和控制器，镜头可连续穿越全部尺度。 */
     function preset(scale: string): void {
@@ -234,6 +269,8 @@ export function mount(root: HTMLElement): MountedScene {
         const t = current.duration === 0 ? 1 : Math.min(current.elapsed / current.duration, 1);
         bodyPosition.copy(current.bodyId ? byId.get(current.bodyId)!.root.position : current.target);
         // 共享纯逻辑插值，避免跨尺度飞行在最后一段突然加速。
+        // 高倍速公转时也随背日方向转动，略偏北避开月球轨道。
+        if (current.approach) nightDirection(current.offset);
         updateFlightPose(current, bodyPosition, t, camera.position, orbitControls.target);
         previousTarget.copy(bodyPosition);
         if (t === 1) {
@@ -241,15 +278,23 @@ export function mount(root: HTMLElement): MountedScene {
           orbitControls.enableDamping = !reduced.matches;
           status.textContent = tracking ? '跟随' + byId.get(tracking)!.definition.name + ' · 拖拽或缩放可接管' : '自由观察 · 滚轮连续缩放';
           cancel.disabled = !tracking;
+          followNight = current.approach === 'night';
+          if (followNight) status.textContent = '地球夜面 · 选择「降落街角」进入便利店';
+          if (current.approach === 'store') window.location.hash = '#/store';
         }
       } else if (tracking) {
         bodyPosition.copy(byId.get(tracking)!.root.position);
-        camera.position.add(offset.copy(bodyPosition).sub(previousTarget));
+        // 到达后跟随夜面，避免高速公转把尚未点击的访客带回日面。
+        if (followNight) camera.position.copy(bodyPosition).addScaledVector(nightDirection(offset), earth.definition.radius * 2.35);
+        else camera.position.add(offset.copy(bodyPosition).sub(previousTarget));
         orbitControls.target.copy(bodyPosition); previousTarget.copy(bodyPosition);
       }
       orbitControls.update();
       avoidCollisions();
       camera.lookAt(orbitControls.target);
+      if (landing.disabled !== Boolean(flight?.approach)) landing.disabled = Boolean(flight?.approach);
+      const label = nearNight() ? '降落街角' : '飞向夜面';
+      if (landing.textContent !== label) landing.textContent = label;
       galaxyField.update(camera, renderer.domElement.height);
       // 自由缩放也触发按需加载，不只依赖预设按钮。
       if (camera.position.length() > 150) planets.forEach((planet) => planet.loadTextures());

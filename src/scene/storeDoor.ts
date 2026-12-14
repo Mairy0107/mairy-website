@@ -8,7 +8,7 @@ export interface StoreDoor {
 }
 
 /** 独立驱动门扇局部位移，与立面的入场及绽开动画叠加。 */
-export function createStoreDoor(store: THREE.Group, onEntered: () => void, reducedMotion = false): StoreDoor {
+export function createStoreDoor(store: THREE.Group, onEntered: () => void, reducedMotion = false, onOpen?: () => void): StoreDoor {
   const panels = ['store-door-left', 'store-door-right'].map((name, index) => {
     const object = store.getObjectByName(name)!;
     return { object, closedX: object.position.x, direction: index === 0 ? -1 : 1 };
@@ -21,7 +21,9 @@ export function createStoreDoor(store: THREE.Group, onEntered: () => void, reduc
 
   /** 只接受第一次开门请求，避免连点触发多次跳转。 */
   function open(): void {
+    if (opening) return;
     opening = true;
+    onOpen?.();
   }
 
   /** 使用主循环时间平滑滑开双门，下一帧再进入以展示最终开门画面。 */

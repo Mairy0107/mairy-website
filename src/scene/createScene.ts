@@ -6,12 +6,13 @@ import { releaseObjects } from '../worlds/runtime';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createBase } from '../objects/base';
 import { createStore } from '../objects/store';
 import { createProps } from '../objects/props';
 import { createWetRoad } from '../materials/wetRoad';
 import { createControls } from './controls';
+import { createSecrets } from './secrets';
+import { MosaicPass } from './mosaicPass';
 import { createLighting } from './lighting';
 import { createWeather } from './weather';
 import { createReveal } from './reveal';
@@ -77,14 +78,15 @@ export function createScene(settings: SceneSettings): MountedScene {
     const base = createBase(scene);
     const store = createStore(scene);
     const props = createProps(scene);
-    createLighting(scene);
+    const updateLighting = createLighting(scene);
     // 路面与天气独立入场，反射相机仍渲染同一场景。
     const roadRoot = new THREE.Group();
     const weatherRoot = new THREE.Group();
     scene.add(roadRoot, weatherRoot);
     const road = createWetRoad(roadRoot);
     startupCleanup.push(() => road.dispose());
-    const weather = createWeather(weatherRoot);
+    // 雷声和开门提示由同一个访客开关控制，回调只在装配完成后触发。
+    const weather = createWeather(weatherRoot, () => tools.sound.cue('thunder'));
     const signage = store.getObjectByName('store-signage')!;
     const awning = store.getObjectByName('store-awning')!;
     // 先保留入场目标，再添加独立运动父组，避免两套动画覆盖同一位置。
@@ -93,6 +95,7 @@ export function createScene(settings: SceneSettings): MountedScene {
     // 四模式天气和绽开状态统一控制效果与路面湿度。
     const interaction = createObjectInteraction(scene, settings, weather, road);
     startupCleanup.push(() => interaction.dispose());
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const reveal = createReveal(scene, [
       { object: base, delay: 0, rise: 0, scale: 1, duration: 1 },
       { object: roadRoot, delay: 0.12, rise: 0, scale: 1, duration: 1 },
@@ -102,7 +105,7 @@ export function createScene(settings: SceneSettings): MountedScene {
       ...propTargets.map((object, index) => ({ object, delay: 2.15 + index * 0.17, rise: 0.24, scale: 0.9 })),
       { object: ac, delay: 3.65, rise: 0.24, scale: 0.9 },
       { object: weatherRoot, delay: 2.1, duration: 2.7, rise: 0, scale: 1 },
-    ], !settings.reveal.enabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    ], !settings.reveal.enabled || reduced);
 
     startupCleanup.push(() => reveal.dispose());
 
@@ -112,11 +115,15 @@ export function createScene(settings: SceneSettings): MountedScene {
       renderer.shadowMap.needsUpdate = true;
     }
     // 使用当前站点的 /chat/，开门完整显示后再进入聊天室。
-    const door = createStoreDoor(store, () => window.location.assign('/chat/'), window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    const panel = createInteractionPanel(camera, renderer.domElement, interaction, settings, finishReveal, door);
+    const secrets = createSecrets(store, props, reduced);
+    const door = createStoreDoor(store, () => window.location.assign('/chat/'), reduced, () => tools.sound.cue('door'));
+    const panel = createInteractionPanel(camera, renderer.domElement, interaction, settings, finishReveal, door, (key) => {
+      secrets.activate(key);
+      if (key === 'bike') tools.sound.cue('bell');
+    });
     startupCleanup.push(() => panel.dispose());
-    const unwrapPanel = wrapStorePanel();
-    startupCleanup.push(unwrapPanel);
+    const tools = wrapStorePanel();
+    startupCleanup.push(tools.dispose);
 
     // 半浮点目标保留两重采样；像素预算与采样共同限制宽屏显存开销。
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Math.min(2, renderer.capabilities.maxSamples) });
@@ -125,7 +132,8 @@ export function createScene(settings: SceneSettings): MountedScene {
     composer.addPass(new RenderPass(scene, camera));
     const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.26, 0.45, 1.05);
     composer.addPass(bloom);
-    composer.addPass(new OutputPass());
+    // 在辉光之后拼贴并输出，预览和明信片读取同一帧。
+    composer.addPass(new MosaicPass());
 
     /** 调整投影和渲染目标，窄屏维持模型的横向完整度。 */
     function resize(): void {
@@ -158,12 +166,17 @@ export function createScene(settings: SceneSettings): MountedScene {
       const moving = interaction.update(delta);
       const doorMoving = door.update(delta);
       const revealing = reveal.update(elapsed);
-      if (revealing || moving || doorMoving) renderer.shadowMap.needsUpdate = true;
+      const { weatherMode, exploded } = settings.interaction;
+      updateLighting(weatherMode, camera.aspect);
+      tools.sound.setMode(weatherMode);
+      const propMoving = secrets.update(delta, weatherMode === 'clear' && !exploded);
+      if (revealing || moving || doorMoving || propMoving) renderer.shadowMap.needsUpdate = true;
       // 入场先更新光源，天气随后控制闪电，避免被临时入场状态覆盖。
       weather.update(time);
       stage = '渲染阴影、反射及后处理';
       composer.render();
       if (renderer.getContext().isContextLost()) throw new Error('WebGL 上下文已丢失');
+      tools.afterRender(renderer.domElement);
       frames++;
       // WebGL 分配/帧缓冲失败通常不会抛 JS 异常，首帧期间显式保留 GL 错误码。
       if (!ready) {
@@ -210,7 +223,7 @@ export function createScene(settings: SceneSettings): MountedScene {
       if (disposed) return;
       disposed = true;
       firstFrame.dispose();
-      unwrapPanel();
+      tools.dispose();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('webglcontextlost', contextLost);
       window.removeEventListener('resize', resize);

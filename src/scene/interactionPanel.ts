@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ObjectKey, StyleIndex } from '../../shared/interaction';
 import { isObjectKey, isWeatherMode } from '../../shared/interaction';
-import { saveInteraction } from './settings';
+import { interactionSnapshot, saveInteraction } from './settings';
 import type { SceneSettings } from './settings';
 import type { ObjectInteraction } from './interaction';
 import type { StoreDoor } from './storeDoor';
@@ -19,6 +19,7 @@ export function createInteractionPanel(
   settings: SceneSettings,
   beforeChange: () => void,
   door: StoreDoor,
+  onPropClick: (key: ObjectKey) => void,
 ): InteractionPanel {
   const controller = new AbortController();
   const events = { signal: controller.signal };
@@ -70,7 +71,7 @@ export function createInteractionPanel(
   let revision = 0;
   let saving: AbortController | undefined;
   let saveTimeout: number | undefined;
-  status.textContent = settings.interactionNotice || '已加载服务器设置，可切换样式并保存。';
+  status.textContent = settings.interactionNotice || '已加载物件设置。每次进入街角都从晴天开始。';
   for (const object of settings.objects) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -150,14 +151,14 @@ export function createInteractionPanel(
     const request = saving;
     saveTimeout = window.setTimeout(() => request.abort(), 5000);
     const savedRevision = revision;
-    const snapshot = { ...settings.interaction, styles: { ...settings.interaction.styles } };
+    const snapshot = interactionSnapshot(settings);
     save.disabled = true;
     save.textContent = '正在保存…';
     status.textContent = '正在保存到服务器…';
     try {
       await saveInteraction(snapshot, request.signal);
       if (!controller.signal.aborted) status.textContent = savedRevision === revision
-        ? '已保存到服务器，刷新页面后仍会生效。' : '先前设置已保存，当前新修改尚未保存。';
+        ? '已保存到服务器。下次进入街角仍从晴天开始。' : '先前设置已保存，当前新修改尚未保存。';
     } catch {
       if (!controller.signal.aborted) status.textContent = '保存失败或超时，本地调整已保留，请确认 API 可用后重试。';
     } finally {
@@ -176,7 +177,7 @@ export function createInteractionPanel(
   let dragging = false;
   // 记录同一次单指点按，避免拖拽、多指缩放或取消后误进门。
   let clickPointer: number | undefined;
-  let pressedDoor = false;
+  let pressed: THREE.Group | undefined;
   let clientX = 0;
   let clientY = 0;
 
@@ -239,12 +240,12 @@ export function createInteractionPanel(
     clientX = event.clientX;
     clientY = event.clientY;
     clickPointer = event.isPrimary && event.button === 0 ? event.pointerId : undefined;
-    pressedDoor = !!pick()?.userData.storeDoor;
+    pressed = clickPointer === undefined ? undefined : pick();
     dragging = true;
     tooltip.hidden = true;
   }
 
-  /** 门扇单击或轻触后先结束入场再开门，其余模型保留原有样式选择。 */
+  /** 同一物件按下并抬起才触发彩蛋，拖拽取消后即使移回原点也不触发。 */
   function pointerUp(event: PointerEvent): void {
     const clicked = clickPointer === event.pointerId;
     clickPointer = undefined;
@@ -256,7 +257,7 @@ export function createInteractionPanel(
     const object = pick();
     if (!object) return;
     if (object.userData.storeDoor) {
-      if (!pressedDoor) return;
+      if (!pressed?.userData.storeDoor) return;
       beforeChange();
       door.open();
       tooltip.hidden = true;
@@ -264,7 +265,10 @@ export function createInteractionPanel(
     }
     if (typeof object.userData.explodePart === 'string') return; // 附加部件仅展示名称，不切换样式目录
     const key = typeof object.userData.storePart === 'string' ? 'store' : object.userData.objectKey;
-    if (isObjectKey(key)) select(key);
+    if (isObjectKey(key)) {
+      select(key);
+      if (object === pressed) onPropClick(key);
+    }
   }
 
   /** 离开画布、取消触点或窗口失焦时取消点按并移除提示，不干扰相机控制。 */
@@ -282,6 +286,7 @@ export function createInteractionPanel(
   canvas.addEventListener('pointerup', pointerUp, events);
   canvas.addEventListener('pointerleave', leave, events);
   canvas.addEventListener('pointercancel', leave, events);
+  canvas.addEventListener('lostpointercapture', leave, events);
   window.addEventListener('blur', leave, events);
   panel.addEventListener('pointerenter', leave, events);
   select(selected);

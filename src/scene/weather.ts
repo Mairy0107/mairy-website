@@ -10,8 +10,8 @@ export interface Weather {
   setVisible: (visible: boolean) => void;
 }
 
-/** 复用 GPU 细雨和实例化涟漪，补充无阴影闪电与 GPU 飘叶。 */
-export function createWeather(scene: THREE.Object3D): Weather {
+/** 复用降雨与飘叶，在同一次雷暴事件里触发闪光和远雷。 */
+export function createWeather(scene: THREE.Object3D, onThunder: () => void): Weather {
   const positions = new Float32Array(CONFIG.rainCount * 6);
   const seeds = new Float32Array(CONFIG.rainCount * 2);
   const heights = new Float32Array(CONFIG.rainCount * 2);
@@ -120,7 +120,7 @@ export function createWeather(scene: THREE.Object3D): Weather {
   const lightning = new THREE.DirectionalLight('#c6ddff', 0);
   lightning.position.set(-3, 10, 4);
   scene.add(lightning);
-  let mode: WeatherMode = 'rain';
+  let mode: WeatherMode = 'clear';
   let enabled = true;
   let lastTime: number | undefined;
   let stormTime = 0;
@@ -146,11 +146,13 @@ export function createWeather(scene: THREE.Object3D): Weather {
       lastTime = time;
       if (!enabled || !scene.visible) return;
       if (leaves.visible) windTime.value = time;
-      if (lightning.visible) {
+      // 减少动态效果只禁用闪光，保留访客主动开启的闷雷。
+      if (mode === 'thunderstorm') {
         stormTime += delta;
         flashAge += delta;
         if (stormTime >= nextFlash) {
           flashAge = 0;
+          onThunder();
           nextFlash = stormTime + 6 + Math.random() * 5;
         }
         // 单次柔和衰减，每次间隔至少六秒，避免连续频闪。

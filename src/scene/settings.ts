@@ -1,7 +1,7 @@
 import { CONFIG } from './config';
 import { DEFAULT_OBJECTS } from '../objects/catalog';
 import { isInteractionSettings, isSceneObject } from '../../shared/interaction';
-import type { InteractionSettings, SceneObject } from '../../shared/interaction';
+import type { InteractionSettings, SceneObject, WeatherMode } from '../../shared/interaction';
 
 type Vector3 = readonly [number, number, number];
 
@@ -11,6 +11,8 @@ export interface SceneSettings {
   interaction: InteractionSettings;
   objects: SceneObject[];
   interactionNotice: string;
+  /** 仅调整样式或绽开时，保留服务器原有的天气偏好。 */
+  savedWeather?: WeatherMode;
 }
 
 /** 仅接受普通 JSON 对象，防止错误配置影响场景启动。 */
@@ -28,7 +30,7 @@ export async function loadSceneSettings(signal: AbortSignal): Promise<SceneSetti
   const settings: SceneSettings = {
     camera: { position: CONFIG.camera.position, target: CONFIG.camera.target },
     reveal: { enabled: CONFIG.reveal.enabled },
-    interaction: { exploded: false, rainEnabled: true, weatherMode: 'rain', styles: {}, version: 1 },
+    interaction: { exploded: false, rainEnabled: false, weatherMode: 'clear', styles: {}, version: 1 },
     objects: DEFAULT_OBJECTS.map((object) => ({ ...object, styleLabels: [...object.styleLabels] })),
     interactionNotice: '',
   };
@@ -56,12 +58,12 @@ export async function loadSceneSettings(signal: AbortSignal): Promise<SceneSetti
       }
       if (isObject(data.reveal) && typeof data.reveal.enabled === 'boolean') settings.reveal.enabled = data.reveal.enabled;
       if (isInteractionSettings(data.interaction)) {
-        // 旧数据按雨水开关映射晴雨；四模式字段优先，继续兼容旧客户端。
-        const weatherMode = data.interaction.weatherMode ?? (data.interaction.rainEnabled === false ? 'clear' : 'rain');
+        // 每次入场都从晴天开始，读取时不迁移、不回写旧天气。
+        settings.savedWeather = data.interaction.weatherMode ?? (data.interaction.rainEnabled ? 'rain' : 'clear');
         settings.interaction = {
           ...data.interaction,
-          weatherMode,
-          rainEnabled: weatherMode === 'rain' || weatherMode === 'thunderstorm',
+          weatherMode: 'clear',
+          rainEnabled: false,
           styles: { ...data.interaction.styles },
         };
       } else if (data.interaction !== undefined) {
@@ -83,6 +85,17 @@ export async function loadSceneSettings(signal: AbortSignal): Promise<SceneSetti
     signal.removeEventListener('abort', abort);
   }
   return settings;
+}
+
+/** 分离预览天气和保存偏好，避免只改样式时意外覆盖旧天气。 */
+export function interactionSnapshot(settings: SceneSettings): InteractionSettings {
+  const weatherMode = settings.savedWeather ?? settings.interaction.weatherMode;
+  return {
+    ...settings.interaction,
+    styles: { ...settings.interaction.styles },
+    weatherMode,
+    rainEnabled: weatherMode === 'rain' || weatherMode === 'thunderstorm',
+  };
 }
 
 /** 保存整体交互快照，超时及失败由面板以固定中文提示处理。 */

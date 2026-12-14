@@ -12,7 +12,7 @@ import { createPlanet } from './planet';
 
 const ENTRIES = [
   { title: '宇宙星系', caption: '从一颗蓝色星球出发', description: '掠过昼夜的边界，穿行太阳系，直到银河展开。', action: '进入宇宙漫游', detail: '昼夜地球 · 太阳系 · 旋涡银河' },
-  { title: '雨夜便利店', caption: '为日常，留一盏灯', description: '雨落在街角。转动这座小小世界，推门走进温暖。', action: '进入便利店', detail: '天气 · 物件 · 街角光影' },
+  { title: '街角便利店', caption: '在屋檐下，歇一会儿', description: '阳光落在街角。转动这座小小世界，或推门去聊聊天。', action: '进入便利店', detail: '天气 · 物件 · 街角光影' },
   { title: '通信之所', caption: '让对话，有一个抵达之处', description: '穿过通信舱的光环，前往 Mairy 聊天室。', action: '进入聊天室', detail: '连接现有 Mairy 聊天室' },
 ];
 

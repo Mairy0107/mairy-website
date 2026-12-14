@@ -50,7 +50,7 @@ async function navigate(): Promise<void> {
     }
     signal.addEventListener('abort', dispose, { once: true });
     root.setAttribute('aria-busy', 'true');
-    document.title = (route.page === 'select' ? '世界之间' : route.page === 'galaxy' ? '宇宙漫游' : '雨夜便利店') + ' · Mairy';
+    document.title = (route.page === 'select' ? '世界之间' : route.page === 'galaxy' ? '宇宙漫游' : '街角便利店') + ' · Mairy';
     try {
       if (route.page === 'store') {
         const [{ createScene }, { loadSceneSettings }] = await Promise.all([import('./scene/createScene'), import('./scene/settings')]);
@@ -62,7 +62,16 @@ async function navigate(): Promise<void> {
         back.className = 'world-back store-back';
         back.href = selectorHash('store');
         back.textContent = '← 返回世界选择';
-        root.append(back);
+        // 保留世界选择入口，另设可直接返回漫游的同站链接。
+        const galaxy = document.createElement('a');
+        galaxy.className = 'world-back store-galaxy';
+        galaxy.href = '#/galaxy';
+        galaxy.textContent = '回到宇宙';
+        const links = document.createElement('nav');
+        links.className = 'store-links';
+        links.setAttribute('aria-label', '离开街角');
+        links.append(back, galaxy);
+        root.append(links);
       } else {
         const module = route.page === 'galaxy' ? await import('./worlds/galaxy') : await import('./worlds/selector');
         if (signal.aborted) return () => {};

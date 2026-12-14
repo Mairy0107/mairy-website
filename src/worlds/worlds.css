@@ -47,7 +47,19 @@
 .selector-hint span { float: right; }
 .world-back { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--world-line); border-radius: 6px; color: var(--world-ink); text-decoration: none; background: #172630; pointer-events: auto; font-size: 12px; }
 .world-back:hover { background: #2b3d46; border-color: #7d9e9b; }
-.store-back { position: absolute; top: max(20px, env(safe-area-inset-top)); left: 20px; }
+/* 让街角操作避开画面主体，折叠面板时也能直接拍照。 */
+.store-links, .store-tools { position: absolute; left: 20px; display: flex; gap: 6px; pointer-events: auto; }
+.store-links { top: max(20px, env(safe-area-inset-top)); }
+.store-tools { bottom: max(20px, env(safe-area-inset-bottom)); font: 12px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif; }
+.store-tools button { min-height: 44px; border: 1px solid #35464e; border-radius: 6px; background: #172630; color: #e9efec; font: inherit; padding: 9px 14px; cursor: pointer; }
+.store-tools button:hover { background: #2b3d46; }
+.store-tools button:focus-visible, #world-app .store-links a:focus-visible { outline: 3px solid #155955; outline-offset: 2px; }
+.store-tools [role="status"]:not(:empty) { position: absolute; bottom: 50px; left: 0; padding: 6px 10px; color: #fff; background: #172630; white-space: nowrap; }
+.sound-toggle[aria-pressed="true"], .galaxy-header .earth-landing { background: #b8e0cf; border-color: #b8e0cf; color: #182e2b; }
+.galaxy-header button { cursor: pointer; }
+.store-tools .sound-toggle[aria-pressed="true"]:hover, .galaxy-header .sound-toggle[aria-pressed="true"]:hover, .galaxy-header .earth-landing:hover { background: #d0ecdf; }
+.galaxy-header .earth-landing:disabled { cursor: wait; opacity: 0.7; }
+#world-app .galaxy-header button { font-size: 12px; }
 .world-loading { position: fixed; z-index: 20; color: #e9efec; font: 14px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: var(--world-bg, #111c25); pointer-events: auto; }
 .world-loading p { margin: 8px 0 0; letter-spacing: 0.05em; }
 /* 限制诊断长日志占用，失败页的重试和返回始终可达。 */
@@ -118,11 +130,16 @@
   .nav-number { display: none; }
   .selector-hint { font-size: 12px; bottom: max(14px, env(safe-area-inset-bottom)); }
   .selector-hint span { display: none; }
-  .store-back { left: 12px; top: auto; bottom: max(16px, env(safe-area-inset-bottom)); }
+  .store-links, .store-tools { gap: 4px; top: auto; bottom: max(12px, env(safe-area-inset-bottom)); }
+  .store-links { left: 8px; }
+  .store-tools { right: 8px; left: auto; }
+  .store-tools button, .store-links a { padding-inline: 7px; }
+  .store-tools [role="status"]:not(:empty) { right: 0; left: auto; }
   .galaxy-header { left: 12px; right: 12px; top: max(12px, env(safe-area-inset-top)); gap: 14px; flex-wrap: wrap; }
-  .galaxy-header h1 { font-size: 16px; }
-  .galaxy-header > span { font-size: 12px; position: absolute; top: 50px; right: 0; }
-  .galaxy-header .world-back { padding: 8px 10px; }
+  .galaxy-header h1 { position: absolute; top: 50px; right: 0; font-size: 14px; }
+  .galaxy-header > span { font-size: 11px; position: absolute; top: 51px; left: 0; }
+  .galaxy-header .sound-toggle { margin-left: auto; }
+  .galaxy-header .world-back { padding: 8px; }
   .galaxy-viewport { inset: 150px 0 calc(230px + env(safe-area-inset-bottom)); }
   .scale-nav { left: 12px; top: 92px; right: 12px; justify-content: center; }
   .scale-nav button { flex: 1; padding: 8px; font-size: 12px; }
@@ -173,6 +190,7 @@
   .selector-controls { bottom: 26%; }
   .galaxy-viewport, .galaxy-shell:has(.body-info details[open]) .galaxy-viewport { left: 210px; top: 113px; bottom: 130px; }
   .scale-nav { left: 210px; top: 65px; }
+  .galaxy-header h1, .galaxy-header > span { display: none; }
   .body-info { left: 12px; right: auto; top: 75px; bottom: auto; width: 185px; }
   .info-content { max-height: 130px; }
   .galaxy-toolbar { left: 210px; bottom: 70px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: thin; }
@@ -192,7 +210,14 @@
 .store-settings[open] > summary::after { content: '收起 −'; }
 .store-settings > summary:focus-visible { outline: 2px solid #b8e0cf; outline-offset: 3px; }
 .store-settings > .interaction-panel { position: static; width: 100%; max-width: none; max-height: calc(100dvh - 92px); margin-top: 8px; }
-.store-back { z-index: 3; }
+@media (max-width: 780px) {
+  .galaxy-header { gap: 8px; }
+  .galaxy-header .world-back { padding-inline: 8px; }
+}
+@media (max-width: 359px) {
+  .store-links a, .store-tools button { padding-inline: 4px; }
+  .galaxy-header .world-back { padding-inline: 5px; }
+}
 @media (max-width: 700px) {
   .store-settings { right: 12px; width: min(320px, calc(100vw - 24px)); }
   .store-settings:not([open]) { width: 160px; }

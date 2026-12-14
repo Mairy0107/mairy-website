@@ -45,7 +45,9 @@ export function createWetRoad(scene: THREE.Object3D): { setWetness: (wet: boolea
         float grain = noise(vWorld * 150.) * 0.012;
         // 干路面保留微弱倒影，积水明暗差随湿度收敛。
         float reflectionMix = mix(0.025 + pools * 0.025, 0.12 + pools * 0.40, uWetness);
-        gl_FragColor = vec4(mix(color * (0.27 + grain), reflection, reflectionMix), 1.0);
+        // 干燥街面用暖灰蓝，雨天恢复原有深色倒影。
+        vec3 asphalt = mix(vec3(0.105, 0.134, 0.155), color * 0.27, uWetness);
+        gl_FragColor = vec4(mix(asphalt + color * grain, reflection, reflectionMix), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

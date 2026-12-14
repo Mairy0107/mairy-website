@@ -10,6 +10,8 @@ const v = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 /** 制作带商品陈列、付款口和取货口的霓虹贩卖机。 */
 function createVendingMachine(parent: THREE.Object3D): void {
   const machine = group(parent, [-6.63, 0.18, -0.8], 0.06);
+  // 给掉罐动画提供与机身同向的局部坐标。
+  machine.name = 'vending-body';
   box(machine, [1.15, 2.45, 0.85], [0, 1.22, 0], '#bb607f', true);
   box(machine, [1.02, 0.24, 0.03], [0, 2.25, 0.445], glow('#ffd3e0', 1.7));
   const label = canvasTexture(512, 96, (ctx) => {
@@ -37,6 +39,8 @@ function createVendingMachine(parent: THREE.Object3D): void {
 /** 用管架、轮胎、辐条与车篮构造停放的自行车。 */
 function createBicycle(parent: THREE.Object3D): void {
   const bike = group(parent, [-4.8, 0.64, 1.68], -0.13);
+  // 铃声反馈随车架一起移动。
+  bike.name = 'bike-frame';
   const wheelPositions = [-0.73, 0.73];
   for (const x of wheelPositions) {
     ring(bike, 0.44, 0.043, [x, 0, 0], '#283847');

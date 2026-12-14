@@ -601,17 +601,20 @@ async function storeSceneFixture(run) {
   class Composer {
     passes = []; target;
     /** 接收生产创建的真实 HalfFloat render target。 */
-    constructor(renderer, target) { this.renderer = renderer; this.target = target; renderer.target = target; }
+    constructor(renderer, target) { this.renderer = renderer; this.target = target; renderer.target = target; renderer.passes = this.passes; }
     /** 装配原渲染和后处理 pass。 */
     addPass(pass) { this.passes.push(pass); }
     /** 记录目标的像素比。 */
     setPixelRatio(ratio) { this.ratio = ratio; }
     /** 按真实后处理约定调整渲染目标。 */
-    setSize(width, height) { this.target.setSize(width * this.ratio, height * this.ratio); }
+    setSize(width, height) {
+      this.target.setSize(width * this.ratio, height * this.ratio);
+      for (const pass of this.passes) pass.setSize(this.target.width, this.target.height);
+    }
     /** 仅模拟 GPU 边界，允许测试注入真实抛错路径。 */
     render() {
       if (this.renderer.shaderFailure) this.renderer.debug.onShaderError({ getProgramInfoLog: () => 'program log', getShaderInfoLog: (shader) => shader + ' log' }, {}, 'vertex', 'fragment');
-      this.renderer.renderCount++;
+      this.renderer.domElement.completedFrames = ++this.renderer.renderCount;
     }
     /** 显式释放真实目标。 */
     dispose() { this.target.dispose(); }
@@ -627,17 +630,22 @@ async function storeSceneFixture(run) {
       for (const name of ['store-signage', 'store-awning', 'ac']) { const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()); mesh.name = name; root.add(mesh); }
       return root;
     },
-    createProps: group, createLighting() {},
+    createProps: group, createLighting: () => () => {},
+    createSecrets: () => ({ update: () => false, activate() {} }),
     createControls: () => ({ target: new THREE.Vector3(), update() {}, dispose() {} }),
     createWetRoad: () => ({ update() {}, dispose() {} }),
     createWeather: () => ({ update() {} }),
     createStoreDoor: () => ({ update: () => false }),
     createObjectInteraction: () => ({ update: () => false, dispose() {} }),
     createInteractionPanel: () => ({ update() {}, dispose() {} }),
-    wrapStorePanel: () => () => {},
+    wrapStorePanel: () => ({
+      sound: { setMode() {}, cue() {} }, dispose() {},
+      /** 记录交给明信片的画布以及此时已完成的帧数。 */
+      afterRender(frame) { frame.capturedAt = frame.completedFrames; },
+    }),
   };
   globalThis.__storeTestAdapter = adapter;
-  const injected = new Set(['EffectComposer', 'createBase', 'createStore', 'createProps', 'createControls', 'createLighting', 'createWetRoad', 'createWeather', 'createStoreDoor', 'createObjectInteraction', 'createInteractionPanel', 'wrapStorePanel']);
+  const injected = new Set(['EffectComposer', 'createBase', 'createStore', 'createProps', 'createSecrets', 'createControls', 'createLighting', 'createWetRoad', 'createWeather', 'createStoreDoor', 'createObjectInteraction', 'createInteractionPanel', 'wrapStorePanel']);
   const module = await sourceModule('../src/scene/createScene.ts', (source) => {
     let edited = source.replace('new THREE.WebGLRenderer(', 'new globalThis.__storeTestAdapter.Renderer(');
     edited = edited.replace(/import \{ (\w+) \} from '[^']+';/g, (line, name) => {
@@ -647,7 +655,7 @@ async function storeSceneFixture(run) {
     });
     return edited;
   });
-  const settings = { camera: { position: [19, 16, 23], target: [0, 1.1, 0] }, reveal: { enabled: true } };
+  const settings = { interaction: { weatherMode: 'clear', exploded: false }, camera: { position: [19, 16, 23], target: [0, 1.1, 0] }, reveal: { enabled: true } };
   const instances = [];
   /** 原生产工厂每次返回独立生命周期。 */
   function mount() { const scene = module.createScene(settings); instances.push(scene); return scene; }
@@ -657,6 +665,32 @@ async function storeSceneFixture(run) {
     globalThis.window = previous.window; globalThis.document = previous.document; globalThis.__storeTestAdapter = previous.adapter;
   }
 }
+
+test('街角马赛克：辉光后输出，按实际短边缩放，明信片读取同一帧，卸载释放材质', async () => {
+  const { MosaicPass } = await sourceModule('../src/scene/mosaicPass.ts');
+  await storeSceneFixture(async ({ mount, renderers, win }) => {
+    const scene = mount();
+    const renderer = renderers[0];
+    const mosaic = renderer.passes.at(-1);
+    assert.ok(mosaic instanceof MosaicPass);
+    assert.equal(renderer.passes.at(-2).constructor.name, 'UnrealBloomPass');
+    assert.equal(mosaic.material.toneMapped, true);
+    assert.match(mosaic.material.fragmentShader, /#include <tonemapping_fragment>\s+#include <colorspace_fragment>/);
+    // 宽屏受像素预算限制，不能直接按 CSS 尺寸或设备 DPR 计算。
+    assert.equal(mosaic.uniforms.tileSize.value, 8);
+    for (const [width, height, dpr, tile] of [[390, 844, 2, 6], [844, 390, 2, 6], [320, 568, 1, 4], [1200, 1200, 1, 10]]) {
+      Object.assign(win, { innerWidth: width, innerHeight: height, devicePixelRatio: dpr });
+      win.dispatchEvent(new Event('resize'));
+      assert.equal(mosaic.uniforms.tileSize.value, tile);
+    }
+    renderer.loop(0);
+    assert.equal(renderer.domElement.capturedAt, 1);
+    let released = 0;
+    mosaic.material.addEventListener('dispose', () => { released++; });
+    scene.dispose();
+    assert.equal(released, 1);
+  });
+});
 
 test('完整便利店生产循环：桌面 2 FPS 有效完整首帧在 5.5 秒放行；销毁后重建使用新画布和上下文', async () => {
   await storeSceneFixture(async ({ mount, renderers, canvases }) => {
@@ -714,7 +748,7 @@ async function solarSceneFixture(run, search = '', editPicking) {
   }
   const buttons = BODIES.map((body) => element({ body: body.id }));
   const scales = ['earth', 'solar', 'galaxy'].map((scale) => element({ scale }));
-  for (const key of ['.galaxy-shell', '.galaxy-viewport', '.body-info details', '.flight-status', '.pause-time', '.toggle-orbits', '.time-speed', '.galaxy-help', '.toggle-help', '.cancel-flight', '.focus-body', '.info-summary', '.body-type', '.body-diameter', '.body-period', '.body-description']) fields.set(key, element());
+  for (const key of ['.galaxy-shell', '.sound-toggle', '.earth-landing', '.galaxy-viewport', '.body-info details', '.flight-status', '.pause-time', '.toggle-orbits', '.time-speed', '.galaxy-help', '.toggle-help', '.cancel-flight', '.focus-body', '.info-summary', '.body-type', '.body-diameter', '.body-period', '.body-description']) fields.set(key, element());
   const root = { innerHTML: '', querySelector: (key) => fields.get(key), querySelectorAll: (key) => key === '[data-body]' ? buttons : scales };
   const doc = new EventTarget();
   doc.createElement = () => Object.assign(element(), { getContext: () => null });
@@ -1037,4 +1071,259 @@ test('新 shader 契约：所有层接入 Three 对数深度，GLSL include 均�
   const css = await readFile(new URL('../src/worlds/worlds.css', import.meta.url), 'utf8');
   assert.match(css, /prefers-reduced-transparency: reduce/); assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /backdrop-filter: none/); assert.match(css, /:focus-visible/);
+});
+
+test('银河到街角：夜面近景才出现降落，接管中断后不跳转，完成才走原路由', async () => {
+  await solarSceneFixture(({ fields, frames, camera, scene }) => {
+    const button = fields.get('.earth-landing');
+    assert.equal(button.textContent, '飞向夜面');
+    button.dispatchEvent(new Event('click'));
+    frames();
+    assert.equal(button.textContent, '降落街角');
+    let center;
+    scene.traverse((mesh) => { if (mesh.userData.bodyId === 'earth') center = mesh.getWorldPosition(new THREE.Vector3()); });
+    const offset = camera.position.clone().sub(center);
+    assert.ok(offset.dot(center) > 0 && offset.length() < 3);
+    button.dispatchEvent(new Event('click'));
+    frames(3);
+    fields.get('.cancel-flight').dispatchEvent(new Event('click'));
+    frames();
+    assert.equal(window.location.hash, undefined);
+    button.dispatchEvent(new Event('click'));
+    frames();
+    assert.equal(window.location.hash, '#/store');
+    assert.ok(camera.position.distanceTo(center) < offset.length());
+  });
+});
+
+test('街角入场：离线、旧雨水开关和四种服务器天气都开晴，保存样式不覆盖天气', async () => {
+  const { loadSceneSettings, interactionSnapshot } = await sourceModule('../src/scene/settings.ts');
+  const previous = { window: globalThis.window, fetch: globalThis.fetch };
+  globalThis.window = { setTimeout, clearTimeout };
+  try {
+    for (const mode of ['offline', 'legacy', 'rain', 'thunderstorm', 'windy', 'clear']) {
+      const data = { version: 1, styles: { bike: 2 }, exploded: true, rainEnabled: true };
+      if (mode !== 'legacy') data.weatherMode = mode;
+      globalThis.fetch = async (url, init) => {
+        assert.equal(init.method, undefined);
+        return { ok: mode !== 'offline', json: async () => url === '/api/settings' ? { interaction: data } : [] };
+      };
+      const loaded = await loadSceneSettings(new AbortController().signal);
+      assert.equal(loaded.interaction.weatherMode, 'clear');
+      assert.equal(loaded.interaction.rainEnabled, false);
+      if (mode === 'offline') continue;
+      assert.equal(loaded.interaction.exploded, true);
+      assert.equal(loaded.interaction.styles.bike, 2);
+      const snapshot = interactionSnapshot(loaded);
+      assert.equal(snapshot.weatherMode, mode === 'legacy' ? 'rain' : mode);
+      assert.equal(snapshot.rainEnabled, !['windy', 'clear'].includes(mode));
+    }
+  } finally { Object.assign(globalThis, previous); }
+});
+
+test('明信片：复制完整帧，按本地日期署名，卸载中的编码不下载', async (context) => {
+  const { savePostcard } = await sourceModule('../src/scene/postcard.ts');
+  const previous = { window: globalThis.window, document: globalThis.document };
+  const frame = { width: 1600, height: 900 };
+  const labels = [], copies = [], downloads = [];
+  const ctx = { drawImage: (...args) => copies.push(args), fillText: (text) => labels.push(text), translate() {}, fillRect() {} };
+  const canvas = { getContext: () => ctx, toBlob: (done, type) => done(new Blob([], { type })) };
+  const link = { click() { downloads.push(this.download); } };
+  globalThis.document = { createElement: (name) => name === 'canvas' ? canvas : link };
+  globalThis.window = { setTimeout: (callback) => callback() };
+  const revoke = context.mock.method(URL, 'revokeObjectURL');
+  try {
+    const controller = new AbortController();
+    await savePostcard(frame, controller.signal, new Date(2026, 0, 3, 0, 1));
+    assert.deepEqual(copies, [[frame, 0, 0]]);
+    assert.equal(canvas.width, 1600);
+    assert.equal(canvas.height, 900);
+    assert.equal(labels[0], '街角便利店');
+    assert.match(labels[1], /2026-01-03/);
+    const pending = savePostcard(frame, controller.signal);
+    controller.abort();
+    await pending;
+    assert.deepEqual(downloads, ['街角便利店-2026-01-03.png']);
+    assert.equal(revoke.mock.callCount(), 1);
+  } finally { Object.assign(globalThis, previous); }
+});
+
+test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐、静音车铃、绽开与开门共存', async () => {
+  const previous = { window: globalThis.window, document: globalThis.document };
+  const win = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: true }), clearTimeout });
+  globalThis.window = win;
+  const fields = new Map();
+  const sky = [];
+  const ctx = { fillRect() {}, fillText() {}, beginPath() {}, fill() {}, stroke() {}, strokeRect() {}, save() {}, restore() {}, scale() {}, translate() {}, moveTo() {},
+    arc: () => sky.push('sun'), ellipse: () => sky.push('cloud'), createLinearGradient: () => ({ addColorStop: (_, color) => sky.push(color) }) };
+  /** 仅替代 HTML 节点与像素绘制，点选仍由生产面板和三维模型计算。 */
+  function element() {
+    return Object.assign(new EventTarget(), { children: [], append(child) { this.children.push(child); }, setAttribute() {}, remove() {},
+      getContext: () => ctx, getBoundingClientRect: () => ({ left: 1800, right: 1900, top: 0, bottom: 900 }),
+      querySelector(key) { if (!fields.has(key)) fields.set(key, element()); return fields.get(key); } });
+  }
+  globalThis.document = { createElement: element, body: element() };
+  const scene = new THREE.Scene();
+  try {
+    const { createLighting, daylight } = await sourceModule('../src/scene/lighting.ts');
+    const { createProps } = await sourceModule('../src/objects/props.ts');
+    const { createStore } = await sourceModule('../src/objects/store.ts');
+    const { createBase } = await sourceModule('../src/objects/base.ts');
+    const { DEFAULT_OBJECTS } = await sourceModule('../src/objects/catalog.ts');
+    const { createObjectInteraction } = await sourceModule('../src/scene/interaction.ts');
+    const { createInteractionPanel } = await sourceModule('../src/scene/interactionPanel.ts');
+    const { createSecrets } = await sourceModule('../src/scene/secrets.ts');
+    const { createStoreDoor } = await sourceModule('../src/scene/storeDoor.ts');
+    const { interactionSnapshot } = await sourceModule('../src/scene/settings.ts');
+    createBase(scene);
+    const store = createStore(scene), props = createProps(scene);
+    const lighting = createLighting(scene);
+    sky.length = 0;
+    lighting('clear', 16 / 9);
+    assert.ok(scene.background.isCanvasTexture);
+    assert.ok(['sun', 'cloud', '#65b4ed'].every((key) => sky.includes(key)));
+    assert.notEqual(daylight(7).horizon, daylight(18).horizon);
+    lighting('rain', 16 / 9);
+    assert.ok(scene.background.isColor);
+    lighting('clear', 9 / 16);
+    assert.ok(scene.background.image.width < scene.background.image.height);
+    const settings = { objects: DEFAULT_OBJECTS, savedWeather: 'rain', interaction: { styles: {}, exploded: false, weatherMode: 'clear' } };
+    const model = createObjectInteraction(scene, settings);
+    const secrets = createSecrets(store, props, false);
+    const cat = scene.getObjectByName('awning-cat'), can = scene.getObjectByName('soda-can'), waves = scene.getObjectByName('bell-waves');
+    const camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.1, 120);
+    camera.position.set(19, 16, 23);
+    camera.lookAt(0, 1.1, 0);
+    camera.updateMatrixWorld();
+    scene.updateMatrixWorld(true);
+    const canvas = Object.assign(new EventTarget(), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 1600, bottom: 900, width: 1600, height: 900 }) });
+    let entered = 0, chimes = 0;
+    const door = createStoreDoor(store, () => entered++, false, () => chimes++);
+    const hits = [];
+    const panel = createInteractionPanel(camera, canvas, model, settings, () => {}, door, (key) => { hits.push(key); secrets.activate(key); });
+    /** 用默认相机投影真实物件的局部坐标，验证从正面可以点到。 */
+    function aim(name, x, y, z) {
+      const object = scene.getObjectByName(name);
+      const ndc = object.localToWorld(new THREE.Vector3(x, y, z)).project(camera);
+      return { clientX: (ndc.x + 1) * 800, clientY: (1 - ndc.y) * 450 };
+    }
+    /** 模拟画布主指针，可覆盖取消、多指与拖动。 */
+    function pointer(type, point, extra = {}) {
+      canvas.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, isPrimary: true, button: 0, pointerType: 'mouse', ...point, ...extra }));
+    }
+    const machine = aim('vending-body', 0, 1.5, 0.46), bike = aim('bike-frame', -0.4, 0.85, 0);
+    for (const point of [machine, bike]) {
+      pointer('pointerdown', point);
+      pointer('pointermove', point, { clientX: point.clientX + 28, buttons: 1 });
+      pointer('pointerup', point);
+      pointer('pointerdown', point);
+      pointer('pointerdown', point, { isPrimary: false, pointerId: 2 });
+      pointer('pointerup', point);
+      pointer('pointerdown', point);
+      pointer('pointercancel', point);
+      pointer('pointerup', point);
+    }
+    assert.deepEqual(hits, []);
+    pointer('pointerdown', machine); pointer('pointerup', machine);
+    assert.deepEqual(hits, ['vending']);
+    secrets.update(0.01, true);
+    assert.ok(can.visible && cat.visible);
+    const start = can.position.y;
+    secrets.update(0.7, true);
+    assert.ok(can.position.y < start);
+    // 取物件中心向相机检查遮挡，确保猫与落地的罐子在默认视角可见。
+    scene.updateMatrixWorld(true);
+    for (const object of [cat, can]) {
+      const center = new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3());
+      const ray = new THREE.Raycaster(camera.position, center.clone().sub(camera.position).normalize(), 0, center.distanceTo(camera.position));
+      const blockers = ray.intersectObjects(model.pickTargets, false);
+      assert.equal(blockers.length, 0, object.name + ' 前方被模型遮挡');
+    }
+    pointer('pointerdown', bike); pointer('pointerup', bike);
+    assert.deepEqual(hits, ['vending', 'bike']);
+    fields.get('.style-list').children[2].dispatchEvent(new Event('click'));
+    assert.equal(settings.interaction.styles.bike, 2);
+    secrets.update(0.1, true);
+    assert.ok(waves.visible);
+    model.setWeatherMode('windy');
+    assert.equal(interactionSnapshot(settings).weatherMode, 'windy');
+    model.setExploded(true);
+    model.update(0.1);
+    secrets.update(4, false);
+    assert.ok(!cat.visible && !waves.visible && !can.visible);
+    model.setExploded(false);
+    model.update(0.1);
+    scene.updateMatrixWorld(true);
+    const entry = aim('store-door-right', 0, 1.3, 1.96);
+    pointer('pointerdown', entry); pointer('pointerup', entry);
+    assert.equal(chimes, 1);
+    door.open(); door.update(1);
+    assert.equal(entered, 0);
+    door.update(0.1);
+    assert.deepEqual([entered, chimes], [1, 1]);
+    panel.dispose();
+    model.dispose();
+  } finally { releaseObjects(scene); Object.assign(globalThis, previous); }
+});
+
+test('环境音：默认无上下文，手动开启、四种天气、短音、后台暂停和跨场景释放', async () => {
+  const previous = { AudioContext: globalThis.AudioContext, document: globalThis.document, window: globalThis.window };
+  const { bindSound } = await sourceModule('../src/worlds/sound.ts');
+  const nodes = [], contexts = [], timers = new Set();
+  const scalar = () => ({ setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  /** 记录 Web Audio 调度，不模拟声音的实际听感。 */
+  function audioNode() {
+    return { gain: scalar(), frequency: scalar(), connect(target) { return target; }, disconnect() {},
+      start() { nodes.push(this); }, stop(time) { this.stopped = time === undefined; } };
+  }
+  globalThis.AudioContext = class {
+    currentTime = 0; sampleRate = 8000; state = 'suspended';
+    constructor() { contexts.push(this); }
+    createGain = audioNode; createOscillator = audioNode; createBiquadFilter = audioNode; createBufferSource = audioNode;
+    createBuffer(channels, length) { return { getChannelData: () => new Float32Array(length) }; }
+    async suspend() { this.state = 'suspended'; }
+    async resume() { this.state = 'running'; }
+    async close() { this.state = 'closed'; }
+  };
+  globalThis.document = new EventTarget();
+  globalThis.window = { setInterval(fn) { timers.add(fn); return fn; }, clearInterval(fn) { timers.delete(fn); } };
+  const button = Object.assign(new EventTarget(), { setAttribute(key, value) { this[key] = value; } });
+  const abort = new AbortController();
+  try {
+    const sound = bindSound(button, 'galaxy', abort.signal);
+    sound.cue('bell');
+    assert.equal(contexts.length, 0);
+    assert.equal(button['aria-pressed'], 'false');
+    button.dispatchEvent(new Event('click'));
+    await Promise.resolve();
+    assert.equal(contexts.length, 1);
+    assert.ok(nodes.some((node) => node.frequency.value < 100));
+    for (const mode of ['clear', 'windy', 'rain', 'thunderstorm']) {
+      const previousNodes = nodes.slice();
+      sound.setMode(mode);
+      assert.ok(previousNodes.every((node) => node.stopped));
+      assert.ok(nodes.length > previousNodes.length);
+      assert.equal(timers.size, mode === 'clear' ? 1 : 0);
+    }
+    for (const kind of ['door', 'bell', 'thunder']) {
+      const count = nodes.length;
+      sound.cue(kind);
+      assert.equal(nodes.length, count + 2);
+    }
+    document.hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(contexts[0].state, 'suspended');
+    document.hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(contexts[0].state, 'running');
+    button.dispatchEvent(new Event('click'));
+    assert.equal(contexts[0].state, 'closed');
+    button.dispatchEvent(new Event('click'));
+    await Promise.resolve();
+    abort.abort();
+    button.dispatchEvent(new Event('click'));
+    assert.equal(contexts.length, 2);
+    assert.equal(contexts[1].state, 'closed');
+    assert.ok(nodes.every((node) => node.stopped));
+  } finally { abort.abort(); Object.assign(globalThis, previous); }
 });

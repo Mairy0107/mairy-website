@@ -181,8 +181,9 @@ export function createObjectInteraction(scene: THREE.Scene, settings: SceneSetti
     road?.setWetness((weatherMode === 'rain' || weatherMode === 'thunderstorm') && !exploded);
   }
 
-  /** 更新四模式偏好，同时保留旧客户端兼容的雨水字段。 */
+  /** 手动选择后才以当前天气保存，继续兼容旧雨水字段。 */
   function setWeatherMode(mode: WeatherMode): void {
+    settings.savedWeather = undefined;
     settings.interaction.weatherMode = mode;
     settings.interaction.rainEnabled = mode === 'rain' || mode === 'thunderstorm';
     syncWeather();
@@ -194,7 +195,7 @@ export function createObjectInteraction(scene: THREE.Scene, settings: SceneSetti
     target = exploded ? 1 : 0;
     syncWeather();
   }
-  // 启动时同步已保存的天气偏好与绽开状态。
+  // 启动时同步预览天气与绽开状态。
   syncWeather();
 
   /** 分阶段推进分解图：先整体拉开，再按 delay 错峰到位，形成技术爆炸图间隙。 */
