@@ -1,7 +1,7 @@
 import { bindSound } from './sound';
 import { savePostcard } from '../scene/postcard';
 
-/** 在场景边界包装原面板，保留天气、样式、保存和绽开业务。 */
+/** 在场景边界包装原面板，保留天气、样式与保存功能。 */
 export function wrapStorePanel() {
   const controller = new AbortController();
   const { signal } = controller;

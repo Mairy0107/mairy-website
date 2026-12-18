@@ -38,8 +38,10 @@ function paintSky(ctx: CanvasRenderingContext2D, width: number, height: number, 
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
   if (mode === 'clear') {
-    // 为左上返回入口和右侧设置预留空间。
-    const x = width * 0.26, y = height * 0.205;
+    // 横屏避开左侧电杆和上方电线，竖屏为设置入口留出空间。
+    const wide = width >= height * 1.5;
+    const x = width * (wide ? 0.18 : 0.24);
+    const y = height * (width < height ? 0.2 : wide ? 0.17 : 0.11);
     for (const [radius, fill] of [[0.085, '#fff4b73d'], [0.066, '#fff3bd78'], [0.051, '#ffdf79']] as const) {
       ctx.beginPath();
       ctx.arc(x, y, size * radius, 0, Math.PI * 2);
@@ -53,9 +55,13 @@ function paintSky(ctx: CanvasRenderingContext2D, width: number, height: number, 
   cloud(ctx, width * 0.9, height * 0.45, size / 920);
 }
 
-/** 复用主光阴影，按天气与本地小时同步天空、轻雾及店铺溢光。 */
+/** 复用主光阴影，按天气与本地小时同步天空、夜雾及店铺溢光。 */
 export function createLighting(scene: THREE.Scene) {
   const sky = canvasTexture(1, 1, () => {});
+  // 云层和日轮直接采样原画，避免缩小背景时混入模糊的边缘色。
+  sky.minFilter = sky.magFilter = THREE.NearestFilter;
+  sky.generateMipmaps = false;
+  sky.anisotropy = 1;
   scene.userData.ownedTextures = new Set([sky]);
   const night = new THREE.Color(CONFIG.colors.background);
   const ambient = new THREE.HemisphereLight('#b8c9ed', '#56617d', 2.1);
@@ -93,11 +99,12 @@ export function createLighting(scene: THREE.Scene) {
     lastAspect = aspect;
     const day = mode === 'clear' || mode === 'windy';
     scene.background = day ? sky : night;
-    scene.fog = new THREE.FogExp2(day ? '#c9e4ed' : night, day ? 0.007 : 0.014);
+    scene.fog = day ? null : new THREE.FogExp2(night, 0.014);
     ambient.color.set(day ? '#e2f3ff' : '#b8c9ed');
     ambient.groundColor.set(day ? '#e0cdb3' : '#56617d');
     key.color.set(day ? daylight(hour).sunlight : '#b7cafa');
-    key.intensity = day ? 3.25 : 2.9;
+    // 晴天降低直射光，保留浅色屋顶和立面的明暗层次。
+    key.intensity = day ? 2.35 : 2.9;
     entrance.intensity = day ? 4 : 20;
     rim.intensity = day ? 0.35 : 0.75;
     if (!day) return;

@@ -5,14 +5,13 @@ import { wrapStorePanel } from '../worlds/storePanel';
 import { releaseObjects } from '../worlds/runtime';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { createBase } from '../objects/base';
 import { createStore } from '../objects/store';
 import { createProps } from '../objects/props';
 import { createWetRoad } from '../materials/wetRoad';
 import { createControls } from './controls';
 import { createSecrets } from './secrets';
-import { MosaicPass } from './mosaicPass';
+import { PixelArtPass, storePixelSize } from './pixelArtPass';
 import { createLighting } from './lighting';
 import { createWeather } from './weather';
 import { createReveal } from './reveal';
@@ -30,7 +29,7 @@ export function createScene(settings: SceneSettings): MountedScene {
   scene.background = new THREE.Color(CONFIG.colors.background);
   scene.fog = new THREE.FogExp2(CONFIG.colors.background, 0.014);
   const camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, 0.1, 120);
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   // 创建中途失败也回收已经取得的资源，使加载失败可以安全重试。
   const startupCleanup: Array<() => void> = [];
   let stage = '场景装配';
@@ -65,8 +64,8 @@ export function createScene(settings: SceneSettings): MountedScene {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.className = 'store-canvas';
     renderer.domElement.setAttribute('aria-label', '可拖拽旋转、滚轮缩放、可切换天气的便利店三维微缩景观');
     document.body.append(renderer.domElement);
     const controls = createControls(camera, renderer.domElement);
@@ -89,10 +88,10 @@ export function createScene(settings: SceneSettings): MountedScene {
     const weather = createWeather(weatherRoot, () => tools.sound.cue('thunder'));
     const signage = store.getObjectByName('store-signage')!;
     const awning = store.getObjectByName('store-awning')!;
-    // 先保留入场目标，再添加独立运动父组，避免两套动画覆盖同一位置。
+    // 按道具原有顺序依次入场。
     const propTargets = [...props.children];
     const ac = scene.getObjectByName('ac')!;
-    // 四模式天气和绽开状态统一控制效果与路面湿度。
+    // 天气选择同步控制雨效与路面湿度。
     const interaction = createObjectInteraction(scene, settings, weather, road);
     startupCleanup.push(() => interaction.dispose());
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -117,7 +116,14 @@ export function createScene(settings: SceneSettings): MountedScene {
     // 使用当前站点的 /chat/，开门完整显示后再进入聊天室。
     const secrets = createSecrets(store, props, reduced);
     const door = createStoreDoor(store, () => window.location.assign('/chat/'), reduced, () => tools.sound.cue('door'));
-    const panel = createInteractionPanel(camera, renderer.domElement, interaction, settings, finishReveal, door, (key) => {
+    // 颜色与深度共用低分辨率目标，不做多重采样或辉光扩散。
+    const target = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthTexture: new THREE.DepthTexture(1, 1),
+    });
+    const panel = createInteractionPanel(camera, renderer.domElement, target, interaction, settings, finishReveal, door, (key) => {
       secrets.activate(key);
       if (key === 'bike') tools.sound.cue('bell');
     });
@@ -125,17 +131,13 @@ export function createScene(settings: SceneSettings): MountedScene {
     const tools = wrapStorePanel();
     startupCleanup.push(tools.dispose);
 
-    // 半浮点目标保留两重采样；像素预算与采样共同限制宽屏显存开销。
-    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Math.min(2, renderer.capabilities.maxSamples) });
     const composer = new EffectComposer(renderer, target);
+    composer.setPixelRatio(1);
     startupCleanup.push(() => { composer.passes.forEach((pass) => pass.dispose()); composer.dispose(); });
     composer.addPass(new RenderPass(scene, camera));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.26, 0.45, 1.05);
-    composer.addPass(bloom);
-    // 在辉光之后拼贴并输出，预览和明信片读取同一帧。
-    composer.addPass(new MosaicPass());
+    composer.addPass(new PixelArtPass(camera));
 
-    /** 调整投影和渲染目标，窄屏维持模型的横向完整度。 */
+    /** 按实际绘制尺寸调整像素分辨率，窄屏维持模型的横向完整度。 */
     function resize(): void {
       const width = Math.max(window.innerWidth, 1);
       const height = Math.max(window.innerHeight, 1);
@@ -146,8 +148,10 @@ export function createScene(settings: SceneSettings): MountedScene {
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(storePixelRatio(width, height, window.devicePixelRatio, renderer.capabilities.maxTextureSize));
       renderer.setSize(width, height);
-      composer.setPixelRatio(renderer.getPixelRatio());
-      composer.setSize(width, height);
+      // 绘制尺寸已包含 DPR 和像素预算，合成器不再重复乘以 DPR。
+      const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+      const pixelSize = storePixelSize(size.x, size.y);
+      composer.setSize(Math.max(1, Math.round(size.x / pixelSize)), Math.max(1, Math.round(size.y / pixelSize)));
     }
 
     let time = 0;
@@ -163,14 +167,15 @@ export function createScene(settings: SceneSettings): MountedScene {
       controls.update();
       road.update(time);
       // 入场期间持续更新变换与遮罩阴影，结束时补绘最终静态阴影。
-      const moving = interaction.update(delta);
       const doorMoving = door.update(delta);
       const revealing = reveal.update(elapsed);
-      const { weatherMode, exploded } = settings.interaction;
+      const { weatherMode } = settings.interaction;
       updateLighting(weatherMode, camera.aspect);
+      // 日景压低店面灯光的高亮，雨夜保留原有曝光。天空不参与色调映射。
+      renderer.toneMappingExposure = weatherMode === 'clear' || weatherMode === 'windy' ? 0.92 : 1.12;
       tools.sound.setMode(weatherMode);
-      const propMoving = secrets.update(delta, weatherMode === 'clear' && !exploded);
-      if (revealing || moving || doorMoving || propMoving) renderer.shadowMap.needsUpdate = true;
+      const propMoving = secrets.update(delta, weatherMode === 'clear');
+      if (revealing || doorMoving || propMoving) renderer.shadowMap.needsUpdate = true;
       // 入场先更新光源，天气随后控制闪电，避免被临时入场状态覆盖。
       weather.update(time);
       stage = '渲染阴影、反射及后处理';

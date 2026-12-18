@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { box, group, ring, rod } from './primitives';
 import { canvasTexture, glow, toon } from '../materials/palette';
-import { nameObject, nameExplodePart } from './catalog';
+import { nameObject, nameLabelPart } from './catalog';
 import type { ObjectKey } from '../../shared/interaction';
 
 /** 简化管件端点的三维坐标创建。 */
@@ -33,7 +33,8 @@ function createVendingMachine(parent: THREE.Object3D): void {
   box(machine, [0.07, 0.06, 0.01], [0.46, 1.26, 0.5], glow('#a4e1cb'));
   box(machine, [0.73, 0.25, 0.07], [-0.02, 0.39, 0.44], '#2a3546', true);
   box(machine, [0.63, 0.035, 0.19], [-0.02, 0.27, 0.47], '#8e718b');
-  const light = new THREE.PointLight('#ff8eba', 8, 4, 2); light.position.set(0, 1.45, 0.8); machine.add(light);
+  // 限制近距离点光，避免饮料和价签过曝成一片白色。
+  const light = new THREE.PointLight('#ff8eba', 0.65, 4, 2); light.position.set(0, 1.45, 0.8); machine.add(light);
 }
 
 /** 用管架、轮胎、辐条与车篮构造停放的自行车。 */
@@ -149,7 +150,7 @@ function createStreetLamp(parent: THREE.Object3D): void {
   });
   box(lamp, [1.35, 0.34, 0.06], [0.32, 3.2, 0.09], new THREE.MeshBasicMaterial({ map: texture }));
   const light = new THREE.PointLight('#ffcf8c', 30, 9, 2);
-  // 灯光归属路灯，绽开时随灯体移动。
+  // 灯光归属路灯，切换样式时与灯体同步换色。
   light.position.set(-0.62, 4.18, 0); lamp.add(light);
 }
 
@@ -168,18 +169,20 @@ function createUtilityPoles(parent: THREE.Object3D): void {
     box(parent, [0.45, 0.83, 0.45], [p.x + 0.31, 5.95, p.z], '#738695', true);
     for (let i = 0; i < 5; i++) box(parent, [0.15, 0.025, 0.09], [p.x - 0.15, 4.5 + i * 0.3, p.z], '#68798a');
   }
+  // 低分辨率下保留约一个像素的线径，避免远处的电线断成虚线。
+  const wireRadius = 0.045;
   for (const offset of [-0.64, 0, 0.64]) {
     const a = poles[0].clone().add(v(offset, 7.58, 0));
     const b = poles[1].clone().add(v(offset, 7.58, 0));
     const mid = a.clone().lerp(b, 0.5); mid.y -= 1.15;
     const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
-    parent.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.017, 5, false), toon('#26374a')));
+    parent.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, wireRadius, 6, false), toon('#26374a')));
   }
   const cable = new THREE.CatmullRomCurve3([v(6.8, 6.1, -6.5), v(4.6, 4.7, -4.9), v(2.1, 3.4, -4.2)]);
-  parent.add(new THREE.Mesh(new THREE.TubeGeometry(cable, 24, 0.013, 5, false), toon('#26374a')));
+  parent.add(new THREE.Mesh(new THREE.TubeGeometry(cable, 24, wireRadius, 6, false), toon('#26374a')));
 }
 
-/** 添加小巷入口的邻墙、侧门和盆栽，压紧构图并强化纵深。 */
+/** 添加小巷入口的邻墙、侧门和路锥，压紧构图并强化纵深。 */
 function createAlley(parent: THREE.Object3D): void {
   const wall = group(parent, [0, 0.18, 0]);
   box(wall, [0.24, 1.7, 6.6], [7.64, 0.85, -4.1], '#697a8b', true);
@@ -188,7 +191,6 @@ function createAlley(parent: THREE.Object3D): void {
   box(wall, [1.6, 1.8, 0.17], [5.7, 0.9, -7.65], '#6a7f8c', true);
   box(wall, [0.75, 1.38, 0.03], [5.7, 0.71, -7.55], '#3f5b6d');
   box(wall, [0.5, 0.06, 0.16], [5.7, 1.64, -7.45], glow('#9dd3d1', 1.5));
-  // 盆栽改由 createPlanters 独立分组，便于分解图位移。
   const cone = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.57, 12), toon('#d88b76'));
   cone.position.set(4.2, 0.32, -6.7); parent.add(cone);
   box(parent, [0.4, 0.06, 0.4], [4.2, 0.04, -6.7], '#6b7182');
@@ -210,16 +212,16 @@ export function createProps(scene: THREE.Scene): THREE.Group {
     nameObject(object, key);
     create(object);
   }
-  // 小巷只参与入场；盆栽单独分组参与分解图。
+  // 小巷和盆栽分组入场，盆栽可单独显示名称。
   createAlley(group(root, [0, 0, 0]));
   createPlanters(group(root, [0, 0, 0]));
   return root;
 }
 
-/** 人行道盆栽独立成组，绽开时外推并显示名称。 */
+/** 人行道盆栽独立成组，悬停时显示名称。 */
 function createPlanters(parent: THREE.Object3D): void {
   const planters = group(parent, [0, 0, 0]);
-  nameExplodePart(planters, 'planters', '人行道盆栽');
+  nameLabelPart(planters, 'planters', '人行道盆栽');
   for (const [x, z] of [[-6.7, -5.5], [2.6, -4.9], [-5.9, 0.6]] as const) {
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.18, 0.38, 8), toon('#b28b7c'));
     pot.position.set(x, 0.37, z);

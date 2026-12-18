@@ -526,6 +526,34 @@ test('便利店入场：真实 reveal 在 2 FPS 下按前台五秒结束；旧�
   current.reveal.dispose(); legacy.reveal.dispose(); releaseObjects(current.scene); releaseObjects(legacy.scene);
 });
 
+test('街角入场：反射纹理不克隆，湿度与时间沿用原材质的动态值', async (context) => {
+  const { createReveal } = await sourceModule('../src/scene/reveal.ts');
+  const target = new THREE.WebGLRenderTarget(8, 8);
+  const uniforms = { tDiffuse: { value: target.texture }, uWetness: { value: 0 }, uTime: { value: 0 } };
+  const material = new THREE.ShaderMaterial({ uniforms });
+  const surface = new THREE.Mesh(new THREE.PlaneGeometry(), material);
+  const scene = new THREE.Scene();
+  scene.add(surface);
+  const warn = context.mock.method(console, 'warn', () => {});
+  const reveal = createReveal(scene, [{ object: surface, delay: 0 }]);
+  try {
+    assert.equal(warn.mock.callCount(), 0);
+    assert.notEqual(surface.material, material);
+    assert.equal(surface.material.uniforms.tDiffuse.value, target.texture);
+    uniforms.uWetness.value = 1;
+    uniforms.uTime.value = 2;
+    reveal.update(2);
+    assert.equal(surface.material.uniforms.uWetness.value, 1);
+    assert.equal(surface.material.uniforms.uTime.value, 2);
+    reveal.dispose();
+    assert.equal(surface.material, material);
+  } finally {
+    reveal.dispose();
+    releaseObjects(scene);
+    target.dispose();
+  }
+});
+
 test('便利店像素预算：1920×1072 的 DPR 1/1.75/2 均不超过 144 万，窄屏仍保留 DPR 细节', async () => {
   const { storePixelRatio } = await sourceModule('../src/scene/startup.ts');
   for (const dpr of [1, 1.75, 2]) {
@@ -636,7 +664,7 @@ async function storeSceneFixture(run) {
     createWetRoad: () => ({ update() {}, dispose() {} }),
     createWeather: () => ({ update() {} }),
     createStoreDoor: () => ({ update: () => false }),
-    createObjectInteraction: () => ({ update: () => false, dispose() {} }),
+    createObjectInteraction: () => ({ dispose() {} }),
     createInteractionPanel: () => ({ update() {}, dispose() {} }),
     wrapStorePanel: () => ({
       sound: { setMode() {}, cue() {} }, dispose() {},
@@ -666,27 +694,47 @@ async function storeSceneFixture(run) {
   }
 }
 
-test('街角马赛克：辉光后输出，按实际短边缩放，明信片读取同一帧，卸载释放材质', async () => {
-  const { MosaicPass } = await sourceModule('../src/scene/mosaicPass.ts');
+test('街角像素画：低分辨率最近邻放大、深度描边、缩放、明信片同帧与卸载', async () => {
+  const { PixelArtPass } = await sourceModule('../src/scene/pixelArtPass.ts');
   await storeSceneFixture(async ({ mount, renderers, win }) => {
     const scene = mount();
     const renderer = renderers[0];
-    const mosaic = renderer.passes.at(-1);
-    assert.ok(mosaic instanceof MosaicPass);
-    assert.equal(renderer.passes.at(-2).constructor.name, 'UnrealBloomPass');
-    assert.equal(mosaic.material.toneMapped, true);
-    assert.match(mosaic.material.fragmentShader, /#include <tonemapping_fragment>\s+#include <colorspace_fragment>/);
-    // 宽屏受像素预算限制，不能直接按 CSS 尺寸或设备 DPR 计算。
-    assert.equal(mosaic.uniforms.tileSize.value, 8);
-    for (const [width, height, dpr, tile] of [[390, 844, 2, 6], [844, 390, 2, 6], [320, 568, 1, 4], [1200, 1200, 1, 10]]) {
+    const [render, pixels] = renderer.passes;
+    assert.equal(render.constructor.name, 'RenderPass');
+    assert.ok(pixels instanceof PixelArtPass && pixels === renderer.passes.at(-1));
+    const target = renderer.target;
+    assert.equal(target.texture.minFilter, THREE.NearestFilter);
+    assert.equal(target.texture.magFilter, THREE.NearestFilter);
+    assert.ok(target.depthTexture.isDepthTexture);
+    assert.equal(pixels.uniforms.depthEdgeStrength.value, 0.22);
+    assert.match(pixels.material.fragmentShader, /#include <tonemapping_fragment>/);
+    assert.match(pixels.material.fragmentShader, /#include <colorspace_fragment>/);
+    // 直接执行通道，确认交换目标后仍从同一帧读取颜色与深度。
+    pixels.renderToScreen = true;
+    const other = target.clone();
+    for (const input of [target, other]) {
+      pixels.render({
+        /** 确认最终像素直接输出到画布。 */
+        setRenderTarget(value) { assert.equal(value, null); },
+        /** 仅跳过实际 GPU 绘制。 */
+        render() {},
+      }, input === target ? other : target, input, 0, false);
+      assert.equal(pixels.uniforms.tDiffuse.value, input.texture);
+      assert.equal(pixels.uniforms.tDepth.value, input.depthTexture);
+    }
+    other.dispose();
+    // 覆盖宽屏预算、横竖屏、高 DPR 及最小窗口，目标不能降至零。
+    for (const [width, height, dpr, pixelSize] of [[1920, 1072, 2, 3], [390, 844, 2, 2], [844, 390, 2, 2], [1366, 768, 1, 2], [1440, 900, 1, 3], [320, 568, 1, 2], [1200, 1200, 1, 4], [1, 1, 1, 2]]) {
       Object.assign(win, { innerWidth: width, innerHeight: height, devicePixelRatio: dpr });
       win.dispatchEvent(new Event('resize'));
-      assert.equal(mosaic.uniforms.tileSize.value, tile);
+      const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+      assert.equal(target.width, Math.max(1, Math.round(size.x / pixelSize)));
+      assert.equal(target.height, Math.max(1, Math.round(size.y / pixelSize)));
     }
     renderer.loop(0);
     assert.equal(renderer.domElement.capturedAt, 1);
     let released = 0;
-    mosaic.material.addEventListener('dispose', () => { released++; });
+    pixels.material.addEventListener('dispose', () => { released++; });
     scene.dispose();
     assert.equal(released, 1);
   });
@@ -701,7 +749,7 @@ test('完整便利店生产循环：桌面 2 FPS 有效完整首帧在 5.5 秒�
     assert.equal(ready, true); assert.match(scene.diagnostics(), /已就绪.*已绘制：12帧/);
     assert.ok(renderer.getDrawingBufferSize(new THREE.Vector2()).lengthSq() > 0);
     assert.ok(renderer.target.width * renderer.target.height <= 1600 * 900 + 1e-6);
-    assert.equal(renderer.target.samples, 2);
+    assert.equal(renderer.target.samples, 0);
     scene.dispose(); scene.dispose();
     assert.equal(renderer.loop, null); assert.equal(renderer.disposed, true); assert.equal(renderer.lost, true); assert.equal(canvases.size, 0);
     const retry = mount(); const next = renderers[1];
@@ -1111,14 +1159,43 @@ test('街角入场：离线、旧雨水开关和四种服务器天气都开晴�
       const loaded = await loadSceneSettings(new AbortController().signal);
       assert.equal(loaded.interaction.weatherMode, 'clear');
       assert.equal(loaded.interaction.rainEnabled, false);
+      assert.equal(loaded.interaction.exploded, false);
       if (mode === 'offline') continue;
-      assert.equal(loaded.interaction.exploded, true);
       assert.equal(loaded.interaction.styles.bike, 2);
+      // 即使调用方传入旧状态，保存端也要独立清除它。
+      loaded.interaction.exploded = true;
       const snapshot = interactionSnapshot(loaded);
+      assert.equal(snapshot.exploded, false);
       assert.equal(snapshot.weatherMode, mode === 'legacy' ? 'rain' : mode);
       assert.equal(snapshot.rainEnabled, !['windy', 'clear'].includes(mode));
     }
   } finally { Object.assign(globalThis, previous); }
+});
+
+test('街角天气：雨丝、涟漪、闪电和飘叶随模式切换，晴天清空效果', async () => {
+  const { createWeather } = await sourceModule('../src/scene/weather.ts');
+  const previous = globalThis.window;
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  const root = new THREE.Group();
+  try {
+    const weather = createWeather(root, () => {});
+    const rain = root.children.find((item) => item.isLineSegments);
+    const ripples = root.children.find((item) => item.geometry?.type === 'RingGeometry');
+    const leaves = root.children.find((item) => item.geometry?.type === 'ShapeGeometry');
+    const flash = root.children.find((item) => item.isDirectionalLight);
+    for (const mode of ['clear', 'rain', 'thunderstorm', 'windy', 'clear']) {
+      weather.setMode(mode);
+      weather.update(1);
+      const wet = mode === 'rain' || mode === 'thunderstorm';
+      assert.equal(rain.visible, wet);
+      assert.equal(ripples.visible, wet);
+      assert.equal(leaves.visible, mode === 'windy');
+      assert.equal(flash.visible, mode === 'thunderstorm');
+    }
+  } finally {
+    globalThis.window = previous;
+    releaseObjects(root);
+  }
 });
 
 test('明信片：复制完整帧，按本地日期署名，卸载中的编码不下载', async (context) => {
@@ -1148,9 +1225,9 @@ test('明信片：复制完整帧，按本地日期署名，卸载中的编码�
   } finally { Object.assign(globalThis, previous); }
 });
 
-test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐、静音车铃、绽开与开门共存', async () => {
+test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐、静音车铃、普通悬停与开门共存', async () => {
   const previous = { window: globalThis.window, document: globalThis.document };
-  const win = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: true }), clearTimeout });
+  const win = Object.assign(new EventTarget(), { innerWidth: 1600, innerHeight: 900, matchMedia: () => ({ matches: true }), clearTimeout });
   globalThis.window = win;
   const fields = new Map();
   const sky = [];
@@ -1158,7 +1235,7 @@ test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐�
     arc: () => sky.push('sun'), ellipse: () => sky.push('cloud'), createLinearGradient: () => ({ addColorStop: (_, color) => sky.push(color) }) };
   /** 仅替代 HTML 节点与像素绘制，点选仍由生产面板和三维模型计算。 */
   function element() {
-    return Object.assign(new EventTarget(), { children: [], append(child) { this.children.push(child); }, setAttribute() {}, remove() {},
+    return Object.assign(new EventTarget(), { children: [], style: {}, offsetWidth: 90, offsetHeight: 24, append(child) { this.children.push(child); }, setAttribute() {}, remove() {},
       getContext: () => ctx, getBoundingClientRect: () => ({ left: 1800, right: 1900, top: 0, bottom: 900 }),
       querySelector(key) { if (!fields.has(key)) fields.set(key, element()); return fields.get(key); } });
   }
@@ -1181,6 +1258,9 @@ test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐�
     sky.length = 0;
     lighting('clear', 16 / 9);
     assert.ok(scene.background.isCanvasTexture);
+    assert.equal(scene.background.minFilter, THREE.NearestFilter);
+    assert.equal(scene.background.magFilter, THREE.NearestFilter);
+    assert.equal(scene.fog, null);
     assert.ok(['sun', 'cloud', '#65b4ed'].every((key) => sky.includes(key)));
     assert.notEqual(daylight(7).horizon, daylight(18).horizon);
     lighting('rain', 16 / 9);
@@ -1188,7 +1268,10 @@ test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐�
     lighting('clear', 9 / 16);
     assert.ok(scene.background.image.width < scene.background.image.height);
     const settings = { objects: DEFAULT_OBJECTS, savedWeather: 'rain', interaction: { styles: {}, exploded: false, weatherMode: 'clear' } };
-    const model = createObjectInteraction(scene, settings);
+    // 验证天气和路面无需额外的展示开关即可同步。
+    let mode, wet;
+    const model = createObjectInteraction(scene, settings, { setMode: (value) => { mode = value; } }, { setWetness: (value) => { wet = value; } });
+    assert.deepEqual([mode, wet], ['clear', false]);
     const secrets = createSecrets(store, props, false);
     const cat = scene.getObjectByName('awning-cat'), can = scene.getObjectByName('soda-can'), waves = scene.getObjectByName('bell-waves');
     const camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.1, 120);
@@ -1200,7 +1283,11 @@ test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐�
     let entered = 0, chimes = 0;
     const door = createStoreDoor(store, () => entered++, false, () => chimes++);
     const hits = [];
-    const panel = createInteractionPanel(camera, canvas, model, settings, () => {}, door, (key) => { hits.push(key); secrets.activate(key); });
+    const pixelGrid = { width: 533, height: 300 };
+    const panel = createInteractionPanel(camera, canvas, pixelGrid, model, settings, () => {}, door, (key) => { hits.push(key); secrets.activate(key); });
+    const [aside, tooltip] = document.body.children[0].children;
+    assert.doesNotMatch(aside.innerHTML, /explode-toggle|绽开|还原模型/);
+    assert.match(aside.innerHTML, /悬停看名称，点选后在面板切换样式/);
     /** 用默认相机投影真实物件的局部坐标，验证从正面可以点到。 */
     function aim(name, x, y, z) {
       const object = scene.getObjectByName(name);
@@ -1212,6 +1299,25 @@ test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐�
       canvas.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, isPrimary: true, button: 0, pointerType: 'mouse', ...point, ...extra }));
     }
     const machine = aim('vending-body', 0, 1.5, 0.46), bike = aim('bike-frame', -0.4, 0.85, 0);
+    /** 模拟普通悬停，确认名称提示和点击进门共用同一条射线。 */
+    function hover(point, label) {
+      pointer('pointermove', point, { buttons: 0 });
+      panel.update();
+      assert.equal(tooltip.hidden, false);
+      assert.equal(tooltip.textContent, label);
+      assert.match(tooltip.style.left, /^[\d.]+px$/);
+    }
+    hover(machine, '自动贩卖机');
+    hover(bike, '自行车');
+    // 车座像素的两角应与中心命中同一物件，不能穿到后面的路面。
+    for (const offset of [0.01, 0.99]) {
+      hover({
+        clientX: (Math.floor(bike.clientX * pixelGrid.width / 1600) + offset) * 1600 / pixelGrid.width,
+        clientY: (Math.floor(bike.clientY * pixelGrid.height / 900) + offset) * 900 / pixelGrid.height,
+      }, '自行车');
+    }
+    pointer('pointerleave', bike);
+    assert.equal(tooltip.hidden, true);
     for (const point of [machine, bike]) {
       pointer('pointerdown', point);
       pointer('pointermove', point, { clientX: point.clientX + 28, buttons: 1 });
@@ -1245,16 +1351,16 @@ test('街角实景：晴天空、猫、拖拽防误触、点选样式、掉罐�
     assert.equal(settings.interaction.styles.bike, 2);
     secrets.update(0.1, true);
     assert.ok(waves.visible);
-    model.setWeatherMode('windy');
+    for (const weather of ['rain', 'thunderstorm', 'clear', 'windy']) {
+      model.setWeatherMode(weather);
+      assert.deepEqual([mode, wet], [weather, weather === 'rain' || weather === 'thunderstorm']);
+    }
     assert.equal(interactionSnapshot(settings).weatherMode, 'windy');
-    model.setExploded(true);
-    model.update(0.1);
     secrets.update(4, false);
     assert.ok(!cat.visible && !waves.visible && !can.visible);
-    model.setExploded(false);
-    model.update(0.1);
     scene.updateMatrixWorld(true);
     const entry = aim('store-door-right', 0, 1.3, 1.96);
+    hover(entry, '点击进门');
     pointer('pointerdown', entry); pointer('pointerup', entry);
     assert.equal(chimes, 1);
     door.open(); door.update(1);

@@ -6,8 +6,6 @@ export interface Weather {
   update: (time: number) => void;
   /** 在原有雨效中切换晴、雨、雷雨和风。 */
   setMode: (mode: WeatherMode) => void;
-  /** 绽开分解图时暂停全部天气效果，还原后恢复。 */
-  setVisible: (visible: boolean) => void;
 }
 
 /** 复用降雨与飘叶，在同一次雷暴事件里触发闪光和远雷。 */
@@ -121,18 +119,17 @@ export function createWeather(scene: THREE.Object3D, onThunder: () => void): Wea
   lightning.position.set(-3, 10, 4);
   scene.add(lightning);
   let mode: WeatherMode = 'clear';
-  let enabled = true;
   let lastTime: number | undefined;
   let stormTime = 0;
   let nextFlash = 6 + Math.random() * 5;
   let flashAge = 1;
 
-  /** 切换或隐藏时同步子效果，立即清除残留闪光。 */
+  /** 切换天气时同步子效果，立即清除残留闪光。 */
   function syncVisibility(): void {
     const wet = mode === 'rain' || mode === 'thunderstorm';
-    rain.visible = ripples.visible = enabled && wet;
-    leaves.visible = enabled && mode === 'windy';
-    lightning.visible = enabled && mode === 'thunderstorm' && !reducedMotion;
+    rain.visible = ripples.visible = wet;
+    leaves.visible = mode === 'windy';
+    lightning.visible = mode === 'thunderstorm' && !reducedMotion;
     lightning.intensity = 0;
     stormTime = 0;
     nextFlash = 6 + Math.random() * 5;
@@ -144,7 +141,7 @@ export function createWeather(scene: THREE.Object3D, onThunder: () => void): Wea
     update(time: number): void {
       const delta = lastTime === undefined ? 0 : THREE.MathUtils.clamp(time - lastTime, 0, 0.05);
       lastTime = time;
-      if (!enabled || !scene.visible) return;
+      if (!scene.visible) return;
       if (leaves.visible) windTime.value = time;
       // 减少动态效果只禁用闪光，保留访客主动开启的闷雷。
       if (mode === 'thunderstorm') {
@@ -176,12 +173,6 @@ export function createWeather(scene: THREE.Object3D, onThunder: () => void): Wea
     setMode(nextMode: WeatherMode): void {
       if (mode === nextMode) return;
       mode = nextMode;
-      syncVisibility();
-    },
-    /** 绽开时暂停天气，还原后继续显示所选模式。 */
-    setVisible(visible: boolean): void {
-      if (enabled === visible) return;
-      enabled = visible;
       syncVisibility();
     },
   };

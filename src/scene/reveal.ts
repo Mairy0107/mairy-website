@@ -101,9 +101,16 @@ export function createReveal(scene: THREE.Scene, targets: RevealTarget[], reduce
     function cloneMaterial(source: THREE.Material): THREE.Material {
       const cached = cache.get(source);
       if (cached) return cached;
-      const material = source.clone();
-      // 反射相机和天气仍更新原 uniform，副本必须共享这些单元。
-      if (source instanceof THREE.ShaderMaterial && material instanceof THREE.ShaderMaterial) material.uniforms = { ...source.uniforms };
+      // 克隆时跳过不可复制的反射纹理，入场副本直接共享路面和天气的动态 uniform。
+      let material: THREE.Material;
+      if (source instanceof THREE.ShaderMaterial) {
+        const template: THREE.ShaderMaterial = Object.create(source, { uniforms: { value: {} } });
+        const shader = template.clone();
+        shader.uniforms = { ...source.uniforms };
+        material = shader;
+      } else {
+        material = source.clone();
+      }
       cache.set(source, patch(material, source));
       return material;
     }

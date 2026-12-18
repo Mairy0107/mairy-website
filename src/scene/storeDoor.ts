@@ -7,7 +7,7 @@ export interface StoreDoor {
   update: (delta: number) => boolean;
 }
 
-/** 独立驱动门扇局部位移，与立面的入场及绽开动画叠加。 */
+/** 独立驱动门扇局部位移，与立面的入场动画叠加。 */
 export function createStoreDoor(store: THREE.Group, onEntered: () => void, reducedMotion = false, onOpen?: () => void): StoreDoor {
   const panels = ['store-door-left', 'store-door-right'].map((name, index) => {
     const object = store.getObjectByName(name)!;

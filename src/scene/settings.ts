@@ -11,7 +11,7 @@ export interface SceneSettings {
   interaction: InteractionSettings;
   objects: SceneObject[];
   interactionNotice: string;
-  /** 仅调整样式或绽开时，保留服务器原有的天气偏好。 */
+  /** 仅调整样式时，保留服务器原有的天气偏好。 */
   savedWeather?: WeatherMode;
 }
 
@@ -58,10 +58,11 @@ export async function loadSceneSettings(signal: AbortSignal): Promise<SceneSetti
       }
       if (isObject(data.reveal) && typeof data.reveal.enabled === 'boolean') settings.reveal.enabled = data.reveal.enabled;
       if (isInteractionSettings(data.interaction)) {
-        // 每次入场都从晴天开始，读取时不迁移、不回写旧天气。
+        // 旧存档只恢复配色，始终以完整模型和晴天入场，读取时不回写。
         settings.savedWeather = data.interaction.weatherMode ?? (data.interaction.rainEnabled ? 'rain' : 'clear');
         settings.interaction = {
           ...data.interaction,
+          exploded: false,
           weatherMode: 'clear',
           rainEnabled: false,
           styles: { ...data.interaction.styles },
@@ -87,11 +88,12 @@ export async function loadSceneSettings(signal: AbortSignal): Promise<SceneSetti
   return settings;
 }
 
-/** 分离预览天气和保存偏好，避免只改样式时意外覆盖旧天气。 */
+/** 保留接口兼容字段，避免只改样式时意外覆盖旧天气。 */
 export function interactionSnapshot(settings: SceneSettings): InteractionSettings {
   const weatherMode = settings.savedWeather ?? settings.interaction.weatherMode;
   return {
     ...settings.interaction,
+    exploded: false,
     styles: { ...settings.interaction.styles },
     weatherMode,
     rainEnabled: weatherMode === 'rain' || weatherMode === 'thunderstorm',

@@ -11,10 +11,11 @@ export interface InteractionPanel {
   dispose: () => void;
 }
 
-/** 创建优先展示绽开与四模式天气选择的场景面板及名称提示，空白区域透传画布事件。 */
+/** 创建天气和物件样式面板及名称提示，空白区域透传画布事件。 */
 export function createInteractionPanel(
   camera: THREE.Camera,
   canvas: HTMLCanvasElement,
+  pixelGrid: Pick<THREE.WebGLRenderTarget, 'width' | 'height'>,
   model: ObjectInteraction,
   settings: SceneSettings,
   beforeChange: () => void,
@@ -32,8 +33,6 @@ export function createInteractionPanel(
   panel.innerHTML = `
     <!-- 统一面板品牌名称。 -->
     <h1>Mairy</h1>
-    <!-- 优先展示场景开关，避免操作说明挤占首屏入口。 -->
-    <button type="button" class="explode-toggle" aria-pressed="false">绽开模型</button>
     <!-- 使用原生选择框，键盘与触屏均可直接选择四种天气。 -->
     <label class="weather-control">天气
       <select class="weather-select" aria-label="天气模式">
@@ -43,7 +42,7 @@ export function createInteractionPanel(
         <option value="windy">风</option>
       </select>
     </label>
-    <p class="interaction-hint">拖拽旋转 · 滚轮缩放<br>绽开后悬停查看名称，点选物件切换样式</p>
+    <p class="interaction-hint">拖拽旋转 · 滚轮缩放<br>悬停看名称，点选后在面板切换样式</p>
     <h2>选择物件</h2>
     <div class="object-list" role="group" aria-label="可交互物件"></div>
     <h2 class="style-heading" id="interaction-style-heading">物件样式</h2>
@@ -61,7 +60,6 @@ export function createInteractionPanel(
   const list = panel.querySelector<HTMLDivElement>('.object-list')!;
   const styles = panel.querySelector<HTMLDivElement>('.style-list')!;
   const heading = panel.querySelector<HTMLHeadingElement>('.style-heading')!;
-  const explode = panel.querySelector<HTMLButtonElement>('.explode-toggle')!;
   const weather = panel.querySelector<HTMLSelectElement>('.weather-select')!;
   const save = panel.querySelector<HTMLButtonElement>('.save-interaction')!;
   const status = panel.querySelector<HTMLParagraphElement>('.interaction-status')!;
@@ -115,22 +113,7 @@ export function createInteractionPanel(
     changed();
   }
 
-  /** 更新绽开按钮的中文文案及布尔状态。 */
-  function syncExploded(): void {
-    explode.textContent = settings.interaction.exploded ? '还原' : '绽开模型';
-    explode.setAttribute('aria-pressed', String(settings.interaction.exploded));
-  }
-
-  /** 切换模型分离状态，实际位移由主渲染循环平滑推进。 */
-  function toggleExploded(): void {
-    beforeChange();
-    model.setExploded(!settings.interaction.exploded);
-    syncExploded();
-    if (!settings.interaction.exploded) tooltip.hidden = true;
-    changed();
-  }
-
-  /** 同步天气选择；绽开只暂停效果，不更改用户所选模式。 */
+  /** 同步当前天气选项。 */
   function syncWeather(): void {
     weather.value = settings.interaction.weatherMode;
   }
@@ -191,13 +174,17 @@ export function createInteractionPanel(
   function pick(): THREE.Group | undefined {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    pointer.set((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
+    // 与最近邻输出共用像素中心，细车架所在的整块像素都能点中。拖拽仍用原始坐标。
+    const { width, height } = pixelGrid;
+    const x = Math.floor((clientX - rect.left) / rect.width * width);
+    const y = Math.floor((clientY - rect.top) / rect.height * height);
+    pointer.set((x + 0.5) / width * 2 - 1, 1 - (y + 0.5) / height * 2);
     raycaster.setFromCamera(pointer, camera);
     const hit = raycaster.intersectObjects(candidates, false).find((entry) => entry.object instanceof THREE.Mesh && visible(entry.object));
     let objectHit: THREE.Group | undefined;
     for (let object = hit?.object; object; object = object.parent ?? undefined) {
       if (object instanceof THREE.Group && object.userData.storeDoor) return object;
-      if (object instanceof THREE.Group && (typeof object.userData.storePart === 'string' || typeof object.userData.explodePart === 'string')) return object;
+      if (object instanceof THREE.Group && (typeof object.userData.storePart === 'string' || typeof object.userData.labelPart === 'string')) return object;
       if (object instanceof THREE.Group && isObjectKey(object.userData.objectKey)) objectHit ??= object;
     }
     return objectHit;
@@ -211,15 +198,15 @@ export function createInteractionPanel(
       && !(x >= panelRect.left && x <= panelRect.right && y >= panelRect.top && y <= panelRect.bottom);
   }
 
-  /** 门扇始终提示点击进门，其余物件继续仅在绽开模式显示名称。 */
+  /** 悬停时显示物件名称，门扇优先提示点击进门。 */
   function update(): void {
     if (!pointerInside || dragging || !overCanvas(clientX, clientY)) {
       tooltip.hidden = true;
       return;
     }
     const object = pick();
-    tooltip.hidden = !object || (!settings.interaction.exploded && !object.userData.storeDoor);
-    if (!object || tooltip.hidden) return;
+    tooltip.hidden = !object;
+    if (!object) return;
     tooltip.textContent = object.userData.storeDoor ? '点击进门' : object.userData.displayName;
     tooltip.style.left = Math.max(8, Math.min(clientX + 14, window.innerWidth - tooltip.offsetWidth - 8)) + 'px';
     tooltip.style.top = Math.max(8, Math.min(clientY + 14, window.innerHeight - tooltip.offsetHeight - 8)) + 'px';
@@ -263,7 +250,7 @@ export function createInteractionPanel(
       tooltip.hidden = true;
       return;
     }
-    if (typeof object.userData.explodePart === 'string') return; // 附加部件仅展示名称，不切换样式目录
+    if (typeof object.userData.labelPart === 'string') return; // 附加部件仅展示名称，不切换样式目录
     const key = typeof object.userData.storePart === 'string' ? 'store' : object.userData.objectKey;
     if (isObjectKey(key)) {
       select(key);
@@ -278,7 +265,6 @@ export function createInteractionPanel(
     tooltip.hidden = true;
   }
 
-  explode.addEventListener('click', toggleExploded, events);
   weather.addEventListener('change', changeWeather, events);
   save.addEventListener('click', () => { void persist(); }, events);
   canvas.addEventListener('pointermove', move, events);
@@ -290,7 +276,6 @@ export function createInteractionPanel(
   window.addEventListener('blur', leave, events);
   panel.addEventListener('pointerenter', leave, events);
   select(selected);
-  syncExploded();
   syncWeather();
   return {
     update,

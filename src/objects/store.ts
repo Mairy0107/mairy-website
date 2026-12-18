@@ -4,7 +4,7 @@ import { canvasTexture, glow, signTexture, toon } from '../materials/palette';
 import { CONFIG } from '../scene/config';
 import { nameObject, nameStorePart } from './catalog';
 
-/** 三列货架各自成组，分解图中左右拉开并前移露出商品。 */
+/** 三列货架各自成组，便于悬停识别不同货架。 */
 function createShelves(parent: THREE.Group): void {
   const colors = ['#ffbd96', '#93c3a3', '#f6df8b', '#c0a9da', '#f6f0df'];
   const columns: Array<{ x: number; id: string; label: string }> = [
@@ -36,7 +36,7 @@ function createShelves(parent: THREE.Group): void {
   }
 }
 
-/** 搭建便利店主体、发光招牌、自动门、雨棚与屋顶设备，并按部件分组便于分解图。 */
+/** 搭建便利店主体、发光招牌、自动门、雨棚与屋顶设备，并按部件分组用于悬停提示。 */
 export function createStore(scene: THREE.Scene): THREE.Group {
   const root = group(scene, [-1.65, 0.17, -2.05]);
   nameObject(root, 'store');
@@ -94,7 +94,7 @@ export function createStore(scene: THREE.Scene): THREE.Group {
     ctx.fillStyle = '#408675'; ctx.font = 'bold 26px "Yu Gothic", sans-serif'; ctx.fillText('自動ドア', 22, 43);
   });
   for (const direction of [-1, 1]) {
-    // 门扇略前于固定玻璃，打开重叠时避免闪烁；仍随 store-glass 一起绽开。
+    // 门扇略前于固定玻璃，打开重叠时避免闪烁。
     const door = group(facade, [direction * 0.58, 0, 0.08]);
     door.name = direction < 0 ? 'store-door-left' : 'store-door-right';
     door.userData.storeDoor = true;
@@ -115,7 +115,7 @@ export function createStore(scene: THREE.Scene): THREE.Group {
     streak.rotation.z = -0.32;
   }
 
-  // 招牌与雨棚独立分组，便于按建筑层次依次入场与分解。
+  // 招牌与雨棚独立分组，便于按建筑层次依次入场。
   const signage = group(root, [0, 0, 0]);
   nameStorePart(signage, 'store-signage', '招牌');
   box(signage, [7.8, 0.69, 0.32], [0, 3.03, 2.03], '#49695f', true);
@@ -133,7 +133,7 @@ export function createStore(scene: THREE.Scene): THREE.Group {
   box(mat, [1.98, 0.026, 0.85], [0, 0.185, 2.42], '#3f6263');
   for (let i = 0; i < 9; i++) box(mat, [1.82, 0.004, 0.025], [0, 0.201, 2.09 + i * 0.08], '#72918b');
 
-  // 外机与支座独立于店铺，保留原坐标并支持单独绽开、换色。
+  // 外机与支座独立于店铺，保留原坐标并支持单独换色。
   const ac = group(scene, [-1.65, 0.17, -2.05]);
   nameObject(ac, 'ac');
   createAirConditioner(ac, [-2.45, 4.05, -0.9]);

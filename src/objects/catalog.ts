@@ -22,7 +22,7 @@ export function nameObject(object: Group, key: ObjectKey): void {
   object.userData.displayName = DEFAULT_OBJECTS.find((item) => item.objectKey === key)!.displayName;
 }
 
-/** 标记便利店内部/立面部件，绽开时单独位移，悬停显示部件中文名，样式仍归属便利店。 */
+/** 标记便利店内部/立面部件，悬停显示部件中文名，样式仍归属便利店。 */
 export function nameStorePart(object: Group, partId: string, displayName: string): void {
   object.name = partId;
   object.userData.storePart = partId;
@@ -30,9 +30,9 @@ export function nameStorePart(object: Group, partId: string, displayName: string
   // 不写 objectKey，避免 traverse 时覆盖便利店根组登记。
 }
 
-/** 仅参与分解图与悬停命名的附加部件（不进样式目录）。 */
-export function nameExplodePart(object: Group, partId: string, displayName: string): void {
+/** 仅用于悬停命名的附加部件（不进样式目录）。 */
+export function nameLabelPart(object: Group, partId: string, displayName: string): void {
   object.name = partId;
-  object.userData.explodePart = partId;
+  object.userData.labelPart = partId;
   object.userData.displayName = displayName;
 }
